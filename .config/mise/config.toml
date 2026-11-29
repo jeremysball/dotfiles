@@ -262,6 +262,12 @@ experimental = true
 # models.json are tracked (live config, not runtime state) and symlink in.
 "~/.pi" = { mode = "symlink-each" }
 
+# omp (oh-my-pi) reads ~/.omp/agent/models.yml and ignores ~/.pi. Only that one
+# file is tracked: omp writes models.db, config.yml, and sessions into the same
+# directory, so a directory target would pull runtime state into the repo.
+# The file is generated, so edit it through scripts/sync-omp-context-cap.py.
+"~/.omp/agent/models.yml" = {}
+
 # older graphical workstation: i3, xorg, picom, alacritty, helix, zsh, tmux
 "~/.config/alacritty/alacritty-theme" = {}  # submodule, whole-dir symlink
 "~/.config/alacritty/alacritty.toml" = {}
