@@ -1,0 +1,34 @@
+name: check-omp-context-cap
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/sync-omp-context-cap.py'
+      - '.github/workflows/check-omp-context-cap.yml'
+      - '.omp/**'
+      - '.mise.toml'
+  pull_request:
+    paths:
+      - 'scripts/sync-omp-context-cap.py'
+      - '.github/workflows/check-omp-context-cap.yml'
+      - '.omp/**'
+      - '.mise.toml'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}/.config/mise/config.toml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+        with:
+          install: false
+      - name: Check the tracked omp models.yml caps every override
+        # File only: the catalog cache (omp's models.db) exists on a machine
+        # that has run omp, not on a runner, so completeness against the
+        # catalog is a local check (scripts/sync-omp-context-cap.py --check).
+        run: mise run check-omp-context-cap

@@ -448,3 +448,42 @@ anyway would spend the whole timeout and then blame a phantom port holder.
 yet `start` still refuses, or if a Vivaldi release allows two instances on one
 profile. In the first case the PID match is wrong; check `vivaldi-cdp status`
 against Task Manager on Windows.
+
+## omp's `models.yml` caps context one model id at a time, so a new model starts uncapped
+
+**What you will observe.** `.omp/agent/models.yml` runs to thousands of lines,
+one `contextWindow: 256000` override per model id. A model that omp's catalog
+gained after the file was last generated is not in it, so `omp models` shows its
+full window. Without the file the catalog reaches 20,000,000 tokens: a run on
+2026-11-29 with dummy keys listed 3990 models, and 2203 of them had a window
+above 256k. Separately, a handful of models show a `maxTokens` above 256000
+while their window sits at or below it.
+
+**Why it is deliberate.** omp 19.1.1 has no global context limit, and a `"*"` key
+under `modelOverrides` is ignored (tested 2026-11-25). A per-id override is the
+only lever there is, so the file has to name every model, and nobody types a list
+that long. `scripts/sync-omp-context-cap.py` builds it from the `model_cache`
+table in omp's `models.db`.
+
+omp also leaves `maxTokens` untouched when it overrides a window, so capping the
+window alone would leave a model with an output limit larger than its context.
+The script clamps `maxTokens` inside the same override. A model whose window is
+already at or below the cap gets no override at all, which leaves the catalog's
+own odd values in place (`ministral-3b-2512` lists a 131072 window with a 262144
+output). The cap did not introduce those, so the script does not touch them.
+
+The cap is 256000, not the 200000 fleet default that
+`scripts/check-fleet-context-cap.py` enforces for the opencode and kilo dispatch
+routes. That script has no omp case, so the two numbers are unrelated and
+neither check covers the other's files.
+
+Only the one file is tracked, not `~/.omp/agent`, because omp writes
+`models.db`, `config.yml`, and sessions into that directory.
+
+**When it becomes a real bug.** If `scripts/sync-omp-context-cap.py --check`
+passes while `omp models --json` lists a model above the cap, the script is
+missing a case. If omp prints `Warning: models.yml validation failed` followed by
+`custom providers disabled`, treat it as a bug at once: the file passed
+validation with an empty stderr when it was generated, but whether overrides
+survive a failure is untested. And if a later omp release adds a global limit,
+delete the file, the script, and this entry.

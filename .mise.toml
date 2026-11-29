@@ -25,6 +25,10 @@ run = "python3 scripts/check-dash-gate.py"
 description = "Assert every dispatch route is capped at the fleet default, with declared exceptions (scripts/check-fleet-context-cap.py)"
 run = "python3 scripts/check-fleet-context-cap.py"
 
+[tasks.check-omp-context-cap]
+description = "Assert the tracked omp models.yml caps every override at the context cap, file only (scripts/sync-omp-context-cap.py --check --offline)"
+run = "python3 scripts/sync-omp-context-cap.py --check --offline"
+
 [tasks.check-mcp-parity]
 description = "Assert kilo and opencode declare the same MCP servers (scripts/check-mcp-parity.py)"
 run = "python3 scripts/check-mcp-parity.py"
