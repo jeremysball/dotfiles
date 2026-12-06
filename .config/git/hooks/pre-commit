@@ -99,10 +99,9 @@ fi
 # --- 5. primary-checkout gate ---
 # The primary checkout is the merge base every concurrent worker reads
 # against. A commit landed there forces all of them onto a moved base, so
-# every change, regardless of size, belongs in a linked worktree. Compares
-# `git rev-parse --show-toplevel` against the first `git worktree list`
-# entry (the primary). Fail open outside a work tree: an empty lookup is a
-# skip, never a block.
+# every change, regardless of size, belongs in a linked worktree. A primary
+# checkout shares its Git directory with the repository; a linked worktree
+# has its own. This holds even when a submodule's .git is a file.
 #
 # Some repos are not worktree-shaped at all: a tool owns the repo and shells
 # out to `git commit` in the one checkout it knows about (pass, a generated
@@ -142,17 +141,14 @@ is_on() {
 
 require_linked="$(git config --local --get worktree.requireLinked 2>/dev/null || true)"
 commit_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-# substr($0,10) rather than $2, matching pre-push. awk's $2 stops at the
-# first space, so a repo under a path containing one yielded a truncated
-# path, never matched --show-toplevel, and the gate silently never fired
-# there.
-commit_primary="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0,10); exit}' || true)"
+commit_git_dir="$(git rev-parse --absolute-git-dir 2>/dev/null || true)"
+commit_common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
 # Not `exit 0` on the exempt path: section 5 still has to chain to the
 # repo-local hook, which an early exit here would silently skip.
-if [ -n "$commit_top" ] && [ -n "$commit_primary" ] \
-  && [ "$commit_top" = "$commit_primary" ] \
+if [ -n "$commit_top" ] && [ -n "$commit_git_dir" ] \
+  && [ "$commit_git_dir" = "$commit_common_dir" ] \
   && ! is_off "${require_linked:-$DEFAULT_REQUIRE_LINKED}"; then
-  echo "pre-commit: blocked. Committing from the primary checkout ($commit_primary)." >&2
+  echo "pre-commit: blocked. Committing from the primary checkout ($commit_top)." >&2
   echo "pre-commit: make the change in a linked worktree instead." >&2
   echo "" >&2
   echo "No bypass for this gate; a linked worktree is the fix." >&2

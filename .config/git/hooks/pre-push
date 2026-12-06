@@ -59,8 +59,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 
 # --- 1. worktree budget ---
 check_worktree_budget() {
-  # Not a worktree-capable context (bare repo, submodule push, etc.).
-  git rev-parse --show-toplevel >/dev/null 2>&1 || return 0
+  local here
+  here="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
 
   local max
   max="${GIT_MAX_WORKTREES:-$(git config --get worktree.maxOpen 2>/dev/null || true)}"
@@ -68,11 +68,6 @@ check_worktree_budget() {
   case "$max" in
     ''|*[!0-9]*) max="$DEFAULT_MAX_WORKTREES" ;;
   esac
-
-  local here primary
-  here="$(git rev-parse --show-toplevel)"
-  # The primary checkout is the first entry `git worktree list` prints.
-  primary="$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10); exit}')"
 
   local auditor
   auditor="${GIT_WORKTREE_AUDIT_BIN:-$(git config --get worktree.auditBin 2>/dev/null || true)}"
@@ -86,6 +81,16 @@ check_worktree_budget() {
     echo "pre-push: worktree budget skipped (no auditor at $auditor)" >&2
     echo "          set worktree.auditBin or GIT_WORKTREE_AUDIT_BIN to enable it" >&2
     return 0
+  fi
+
+  local common_dir primary
+  common_dir="$(git rev-parse --path-format=absolute --git-common-dir)" || return 1
+  # Resolve from the common Git directory so Git sees the primary's own
+  # config, not the pushing worktree's. Submodules can use core.worktree.
+  if ! primary="$(git -C "$common_dir/.." --git-dir="$common_dir" rev-parse --show-toplevel 2>/dev/null)" ||
+     [ "$(git -C "$primary" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" != "$common_dir" ]; then
+    # A linked worktree can survive removal of the primary submodule checkout.
+    primary="$here"
   fi
 
   # --no-content skips the expensive content-coverage pass; a pre-push hook
