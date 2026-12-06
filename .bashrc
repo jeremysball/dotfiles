@@ -2,6 +2,9 @@
 # ~/.bashrc
 #
 
+# Leave daemon lifecycle to the user systemd service.
+export TASKFERRY_AUTO_START=0
+
 # If not running interactively, don't do anything
 [[ $- != *i* ]] && return
 

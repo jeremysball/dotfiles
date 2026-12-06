@@ -1,5 +1,6 @@
 {
-  "summaryModel": "opencode/beam-free",
+  "autoStart": false,
+  "summaryModel": "hyper/deepseek-v4.1-flash-1017",
   "defaultExecutor": "opencode",
   "maxConcurrentTasks": 32,
   "noOutputTimeoutMs": 900000,
