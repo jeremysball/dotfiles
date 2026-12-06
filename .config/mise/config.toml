@@ -127,7 +127,11 @@ crush = "latest"
 # than a day, so plain "latest" can sit behind the newest published tag.
 # Pinned to 19.4.6 deliberately; bump by hand after reading the release notes.
 "github:can1357/oh-my-pi" = "19.4.6"
-"go:github.com/gitleaks/gitleaks/v8" = "8.30.1"
+# aqua retained: gitleaks 8.30.1's go.mod declares
+# github.com/zricethezav/gitleaks/v8, so go:github.com/gitleaks/gitleaks/v8
+# fails to install; verified with mise install. The release binary is named
+# gitleaks, verified via mise which.
+"aqua:gitleaks/gitleaks" = "8.30.1"
 
 # Empryo installs to ~/.empryo/bin via its upstream installer (sha256-verified
 # against the signed SHA256SUMS). mise doesn't manage it: the upstream repo
