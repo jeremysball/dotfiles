@@ -284,6 +284,70 @@ def budget_scratch():
     return work, env
 
 
+def check_submodule_hooks():
+    """Block primary commits and audit the submodule's actual checkout."""
+    with tempfile.TemporaryDirectory() as root:
+        env = scratch_env()
+        source = os.path.join(root, "source")
+        parent = os.path.join(root, "parent")
+        primary = os.path.join(parent, "skill checkout")
+        linked = os.path.join(root, "linked checkout")
+
+        def git(*args):
+            subprocess.run(["git", *args], env=env, check=True)
+
+        init_repo(source, env, exempt=False)
+        git("-C", source, "commit", "--allow-empty", "-qm", "seed")
+        init_repo(parent, env, exempt=False)
+        git("-C", parent, "-c", "protocol.file.allow=always", "submodule",
+            "add", "-q", "--name", "skill", source, "skill checkout")
+        git("-C", primary, "worktree", "add", "-q", "-b", "probe", linked)
+
+        result = run(PRE_COMMIT, env, primary)
+        if result.returncode != 1 or f"primary checkout ({primary})" not in result.stderr:
+            return f"primary submodule commit was not blocked by the gate: {result.stderr}"
+        result = run(PRE_COMMIT, env, linked)
+        if result.returncode:
+            return f"linked submodule commit was blocked: {result.stderr}"
+
+        stub = os.path.join(root, "auditor.sh")
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write('printf "%s\\n" "$2" >> "$AUDIT_LOG"\n')
+            fh.write(AUDITOR_STUB % linked)
+        log = os.path.join(root, "audit.log")
+        env = dict(env, GIT_MAX_WORKTREES="0", GIT_WORKTREE_AUDIT_BIN=stub, AUDIT_LOG=log)
+        for checkout, expected in ((primary, 1), (linked, 0)):
+            result = run(PRE_PUSH, env, checkout, stdin=REF_LINE)
+            if result.returncode != expected:
+                return f"wrong budget result from {checkout}: {result.stderr}"
+            if checkout == primary:
+                rel = subprocess.check_output(
+                    ["git", "-C", primary, "config", "--local", "--get", "core.worktree"],
+                    env=env, text=True,
+                ).rstrip("\n")
+                git("-C", primary, "config", "extensions.worktreeConfig", "true")
+                git("-C", primary, "config", "--worktree", "core.worktree", rel)
+                git("-C", primary, "config", "--local", "--unset", "core.worktree")
+        if not os.path.isfile(log):
+            return "no audit ran for submodule pushes"
+        with open(log, encoding="utf-8") as fh:
+            audited = fh.read().splitlines()
+        if audited != [primary, primary]:
+            return f"submodule pushes should both audit {primary}, got {audited}"
+
+        os.rename(primary, primary + ".moved")
+        result = run(PRE_PUSH, env, linked, stdin=REF_LINE)
+        with open(log, encoding="utf-8") as fh:
+            audited = fh.read().splitlines()
+        if result.returncode or audited != [primary, primary, linked]:
+            return f"push did not audit the surviving linked checkout: {result.stderr}, got {audited}"
+        result = run(PRE_PUSH, dict(env, GIT_WORKTREE_AUDIT_BIN=stub + ".missing"),
+                     linked, stdin=REF_LINE)
+        if result.returncode or "worktree budget skipped (no auditor" not in result.stderr:
+            return f"push should skip the missing auditor: {result.stderr}"
+    return None
+
+
 REF_LINE = "refs/heads/main 0000000000000000000000000000000000000000 " \
            "0000000000000000000000000000000000000000\n"
 
@@ -462,6 +526,7 @@ CHECKS = (
     ("dash knobs inert", check_dash_knobs),
     ("primary-gate knobs inert", check_primary_knobs),
     ("worktree-budget knob inert", check_push_budget_knobs),
+    ("submodule primary and linked checkout gates", check_submodule_hooks),
     ("commit-msg block clean", check_commit_msg_clean),
     ("commit-msg passes pass subjects in a store only",
      check_commit_msg_pass_store),
