@@ -125,7 +125,7 @@ crush = "latest"
 # Pinned by tag, not semver range: mise's built-in 24h minimum_release_age
 # hold-back (a default, not a setting in this file) hides releases younger
 # than a day, so plain "latest" can sit behind the newest published tag.
-# Pinned to 19.2.0 deliberately; bump by hand after reading the release notes.
+# Pinned to 19.4.6 deliberately; bump by hand after reading the release notes.
 "github:can1357/oh-my-pi" = "19.4.6"
 "aqua:gitleaks/gitleaks" = "8.30.1"
 
