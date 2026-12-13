@@ -120,14 +120,13 @@ _step() { # name title cmd...
 
 _gum_style "dotfiles bootstrap"
 
-_step submodules "Initializing submodules (incl. mise-en-system)…" git submodule update --init --recursive || true
+_step submodules "Initializing submodules…" git submodule update --init --recursive || true
 _step dotfiles "Applying dotfiles (mise bootstrap dotfiles apply)…" mise bootstrap dotfiles apply --yes || true
 _step tools "Installing mise tools (this may take a minute)…" mise install || true
 
-# Install/bootstrap tasks live in jeremysball/mise-en-system rather than in
-# this repo's own [tasks] table (see the comment at the top of
-# .config/mise/config.toml for why). It is checked out as the
-# mise-en-system/ submodule, so the submodule step above already synced it.
+# Install/bootstrap tasks live in the bundled mise-en-system/ directory
+# rather than in this repo's own [tasks] table (see the comment at the top
+# of .config/mise/config.toml for why).
 MISE_SYSTEM_DIR="$REPO_DIR/mise-en-system"
 
 if [ -f "$MISE_SYSTEM_DIR/mise.toml" ]; then
@@ -300,7 +299,7 @@ if [ -f "$MISE_SYSTEM_DIR/mise.toml" ]; then
   done
 else
   HIDDEN_TASKS=()
-  _record mise-en-system skipped 0 "$MISE_SYSTEM_DIR/mise.toml missing, submodule step did not check it out"
+  _record mise-en-system skipped 0 "$MISE_SYSTEM_DIR/mise.toml missing from checkout: bundled tasks directory not found"
 fi
 
 # Weekly mise auto-upgrade (bump script), best-effort. On WSL without

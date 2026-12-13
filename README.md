@@ -19,10 +19,9 @@ exec fish
 ```
 
 `init.sh` runs `mise bootstrap dotfiles apply` (creates the symlinks) and
-then `mise install` (pulls down the tools). It also checks out the separate
-[jeremysball/mise-en-system](https://github.com/jeremysball/mise-en-system)
-repo as the `mise-en-system/` submodule and runs every task it lists, one
-at a time in `depends` order. A failed step doesn't stop the run: a task
+then `mise install` (pulls down the tools). It then runs every task in
+the bundled `mise-en-system/` directory, one at a time in `depends`
+order. A failed step doesn't stop the run: a task
 whose dependency failed is skipped, everything else still runs, and a
 report at the end shows each step's result, its time, and the log path for
 anything that failed (logs live under

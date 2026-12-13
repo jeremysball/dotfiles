@@ -246,7 +246,7 @@ TOML
 }
 
 @test "a missing mise-en-system checkout is reported as skipped, not failed" {
-  # No tasks file: the submodule step left mise-en-system/ empty.
+  # No tasks file: the bundled tasks directory is missing from the checkout.
   run_init
   [ "$(count_matching '^  skipped +mise-en-system +0s  .*/mise-en-system/mise\.toml missing')" -eq 1 ]
   [ "$status" -eq 0 ]

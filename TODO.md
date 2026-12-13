@@ -1,6 +1,5 @@
 # TODO
 
-- init.sh needs updated task list from mise-en-system repo
 - the tasks in the global mise config (~/.config/mise/config.toml, symlinked
   from this repo) should move to a new home-level ~/.mise.toml; the
   repo-local .mise.toml is unrelated
