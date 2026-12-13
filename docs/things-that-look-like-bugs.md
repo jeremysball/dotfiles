@@ -41,8 +41,8 @@ reading the key from a tracked file and still lost it.
 
 ## A SKIP_* variable does nothing anymore, and no blocked message offers one
 
-**What you will observe.** `SKIP_DASH_CHECK=1 git commit`,
-`SKIP_PRIMARY_CHECK=1 git commit`, `GIT_REQUIRE_LINKED_WORKTREE=0 git commit`,
+**What you will observe.** `SKIP_PRIMARY_CHECK=1 git commit`,
+`GIT_REQUIRE_LINKED_WORKTREE=0 git commit`,
 and `SKIP_WORKTREE_BUDGET=1 git push` all behave exactly as if the variable
 were unset. No gate prints `git commit --no-verify` as a suggestion either.
 A gate blocks, and what it prints is how to fix the cause.
@@ -67,109 +67,6 @@ code, if a blocked message names an escape hatch again, or if a gate blocks a
 commit with no way to tell what to do next. `python3
 scripts/check-hook-knobs.py` covers all three.
 
-## The dash gate lets a dash through in code, but not in a comment
-
-**What you will observe.** The pre-commit dash gate blocks an em dash or a
-spaced double hyphen in a markdown file, a TOML file, or a shell comment, but
-lets the same characters through in a shell command, a JSON string, or a CSS
-class name. An em dash inside a Python string literal also passes.
-
-**Why it is deliberate.** In code, a double hyphen is usually syntax: the
-end-of-options marker after `gum spin` or fish's `string escape`, a BEM
-modifier, a decrement. Checking whole lines blocked those, and the only way
-past was a bypass, used often enough that it stopped meaning anything. So
-`.config/git/hooks/dash-gate.py` asks ast-grep which parts of a code file are
-comments and checks only those. Prose in a comment is still prose. A string
-literal is not checked, because telling a user-facing string from a format
-string or a test fixture needs more than a parser.
-
-A file ast-grep cannot parse (markdown, TOML, an unknown extension) is checked
-line by line, as before. Unknown means strict: the one exemption is by name,
-the verbatim legal text entry below, and it needs a document shape to fire. A
-legal stem with an unknown extension, like `COPYING.pl`, is checked like any
-other unknown file.
-
-**When it becomes a real bug.** If a comment with an em dash gets through, or
-if a code file is checked line by line again. `python3
-scripts/check-dash-gate.py` covers both directions.
-
-## The dash gate lets a license file keep its double hyphens
-
-**What you will observe.** `LICENSE.txt`, `LICENCE`, `COPYING`, `NOTICE.txt`,
-`OFL-1.1.txt`, `LICENSE-APACHE`, `UNLICENSE`, `UNLICENCE`, `COPYRIGHT`,
-`EULA.txt`, `PATENTS`, `LICENSES/Apache-2.0.txt`, and `ThirdPartyNotices.txt`
-commit untouched with
-an em dash or a spaced double hyphen in them, while the same characters in the
-file next door block the commit. Bundled Lexica Ultralegible fonts brought
-this up: the SIL OFL text that ships with them defines "Modified Version" with
-the exact shape the gate exists to block. A code file is the exception: a
-comment in `license.py` or `notice.sh` still blocks, because a comment is
-authored whoever owns the repository.
-
-**Why it is deliberate.** A license's punctuation belongs to its licensor.
-The SIL OFL requires its text travel with the fonts it licenses, and the
-gate's own remedy (replace it with a comma, period, or colon) would falsify
-a legal document. So the gate takes a prose file at its word when its name
-names a legal document: a legal token ends the name, or is followed only by
-versions, document extensions, and license identifiers or the words that
-qualify them. Words before the token are allowed, which is why
-`font-LICENSE.txt` and `ThirdPartyNotices.txt` qualify; an ordinary word after
-it is not, so `ofl-README`, `NOTICE-rules.txt`, and `license-notes.md` are
-checked like any other prose. A bare name of identifiers counts too, which is
-how `GPL-3.0.txt`, `CC-BY-4.0.txt`, `BSD-3-Clause.txt`, `MIT.txt`, and
-`LGPL.txt` qualify while `or-later.txt` and `by-sa.txt` do not (nothing but
-the words that qualify an identifier). The extension has to be document
-shaped as well (a document extension, none at all, or an identifier word as in
-`COPYING.LESSER`), so `COPYING.pl` is checked like any other unknown file.
-
-**When it becomes a real bug.** If an authored file gets through because its
-name is nothing but license words, that is the boundary working as written;
-renaming it to `MIT-notes.md` brings it back under the gate. If an ordinary
-word ever counts as a qualifier, so `ofl-README` or `license-notes.md` commits
-a dash, or if a comment in a legal-named code file stops being checked, it is a
-bug. `python3 scripts/check-dash-gate.py` pins both directions.
-
-## The first commit of a fish file pauses to compile something
-
-**What you will observe.** The first time a `.fish` file is staged on a
-machine, the pre-commit hook prints `dash-gate: building tree-sitter-fish`
-and takes a few seconds longer. It needs network access and a C compiler. If
-either is missing, the commit fails with `dash gate could not run`.
-
-**Why it is deliberate.** ast-grep has no built-in fish grammar, so the gate
-compiles tree-sitter-fish from a pinned commit into
-`$XDG_CACHE_HOME/dash-gate/`. The build is one `cc` call, and building from
-source matches this repo's standing order. If the build fails, the commit
-stops. Falling back to the line-by-line check would quietly bring back the
-false positives the parser exists to remove. To use a prebuilt parser instead,
-set `DASH_GATE_FISH_PARSER` or `git config dashgate.fishParser` to its path.
-
-**When it becomes a real bug.** If the build runs on every fish commit instead
-of once, or if a failed build lets the commit through.
-
-## The dash gate tells ast-grep to load a native library
-
-**What you will observe.** When a staged file is fish,
-`.config/git/hooks/dash-gate.py` adds `--custom-languages allow` to its
-`ast-grep scan`, and only then. Without the flag, ast-grep 0.51.3 warns that
-native libraries can execute malicious code, skips the library, and fails to
-parse the fish rule.
-
-**Why it is deliberate.** Fish is a custom language here, so the comment rule
-cannot parse unless ast-grep loads the tree-sitter-fish library. The library is
-the one the gate resolved itself (the flag, `DASH_GATE_FISH_PARSER`,
-`dashgate.fishParser`, or the pinned build in the XDG cache), named in a
-`sgconfig.yml` the gate writes to a throwaway directory. The scan reads no
-config file from the staged tree. ast-grep 0.44.1, the previous pin, loaded
-that library unasked, so the flag restores the earlier behavior and adds no
-capability. The gate looks for `--custom-languages` in `ast-grep scan --help`
-first, because 0.44.1 has no such flag.
-
-**When it becomes a real bug.** If the flag goes onto a scan with no fish file,
-or the library path can come from anywhere but the sources above. Also if
-`python3 scripts/check-dash-gate.py` passes on ast-grep 0.51.3 with the flag
-removed: its fish cases fail without it, so a pass means they stopped
-exercising fish.
 
 ## commit-msg lets non-Conventional subjects through in a password store
 
@@ -204,16 +101,13 @@ to the pattern list and to `PASS_SUBJECTS` instead of loosening it.
 ## pre-commit's gates ignore a repo's diff drivers
 
 **What you will observe.** A repo that sets a textconv driver (pass sets
-`diff.gpg.textconv` to `gpg -d`) shows decrypted text in `git diff`, but the dash
-and abs-path gates never see that text. A dash inside a decrypted secret does
-not block the commit.
+`diff.gpg.textconv` to `gpg -d`) shows decrypted text in `git diff`, but the
+abs-path gate never sees that text.
 
-**Why it is deliberate.** The gates check the bytes going into the commit, and
+**Why it is deliberate.** The gate checks the bytes going into the commit, and
 those are the ciphertext. Running the driver would decrypt secrets into a
-hook's scan, and with no pinentry tty it fails outright: the dash gate used to
-block every pass commit on coding-workspace this way. Both gates pass
-`--no-textconv` and `--no-ext-diff`, and `check-dash-gate` stages files behind a
-driver that always fails.
+hook's scan, and with no pinentry tty it fails outright. The gate passes
+`--no-textconv` and `--no-ext-diff`.
 
 **When it becomes a real bug.** If a gate is meant to judge rendered content
 rather than stored bytes, or a new gate adds a `git diff` without both flags.

@@ -66,8 +66,6 @@ def hook_sources():
     )
 
 LOCALES = ("en_US.UTF-8", "C")
-EM = chr(0x2014)
-EM_NAME = "em dash"
 
 # The functional knob: a shell parameter expansion that reads the env var.
 # Bare knob names in comments are expected (they document the removal), so
@@ -92,16 +90,12 @@ NAME_RE = re.compile(r"SKIP_[A-Z0-9_]+|GIT_REQUIRE_LINKED_WORKTREE")
 # test meant SKIP_PRIMARY_CHECK=0, which plainly reads as "do not skip",
 # turned the gate off.
 BYPASS_VALUES = (
-    ("SKIP_DASH_CHECK", "1"),
-    ("SKIP_EMDASH_CHECK", "1"),
-    ("SKIP_EMDASH", "1"),
     ("SKIP_PRIMARY_CHECK", "1"),
     ("SKIP_PRIMARY_CHECK", "0"),
     ("GIT_REQUIRE_LINKED_WORKTREE", "0"),
     ("GIT_REQUIRE_LINKED_WORKTREE", "false"),
     ("SKIP_WORKTREE_BUDGET", "1"),
 )
-DASH_KNOBS = ("SKIP_DASH_CHECK", "SKIP_EMDASH_CHECK", "SKIP_EMDASH")
 PRIMARY_KNOBS = ("SKIP_PRIMARY_CHECK", "GIT_REQUIRE_LINKED_WORKTREE")
 
 
@@ -190,28 +184,6 @@ def check_source_scan():
     if problems:
         return "\n    ".join(problems)
     return None
-
-
-def check_dash_knobs():
-    """Dash-gate knobs must not buy a pass on a flagged line."""
-    work = tempfile.mkdtemp()
-    try:
-        env = scratch_env()
-        init_repo(work, env)
-        stage(work, env, "prose " + EM + " more")
-        base = run(PRE_COMMIT, env, work)
-        if base.returncode == 0:
-            return "dash gate let a flagged line through unflagged"
-        for knob in DASH_KNOBS:
-            done = run(PRE_COMMIT, dict(env, **{knob: "1"}), work)
-            if done.returncode == 0:
-                return "%s=1 still bypasses the dash gate" % knob
-            bad = advertises(done.stderr)
-            if bad:
-                return "%s=1 blocked, but %s" % (knob, bad)
-        return None
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
 
 
 def check_primary_knobs():
@@ -354,8 +326,7 @@ REF_LINE = "refs/heads/main 0000000000000000000000000000000000000000 " \
 # Assembled rather than written out. This file is a code file, and the
 # abs-path gate scans added lines of code files, so a literal home
 # directory in this source would block the very commit that adds the guard
-# for that message. Same reason check-dash-gate.py builds its dashes from
-# codepoints.
+# for that message.
 ABS_PATH_LITERAL = "BASE = /" + "/".join(("home", "example", "app"))
 
 
@@ -523,7 +494,6 @@ def check_commit_msg_pass_store():
 
 CHECKS = (
     ("no knob expanded in hook source", check_source_scan),
-    ("dash knobs inert", check_dash_knobs),
     ("primary-gate knobs inert", check_primary_knobs),
     ("worktree-budget knob inert", check_push_budget_knobs),
     ("submodule primary and linked checkout gates", check_submodule_hooks),
@@ -549,7 +519,7 @@ def main():
         print("\ncheck-hook-knobs: %d failure(s)" % failures, file=sys.stderr)
         return 1
     print("\ncheck-hook-knobs: %d hook sources clean, %d knobs inert across "
-          "the dash, primary, and worktree-budget gates, and every blocked "
+          "the primary and worktree-budget gates, and every blocked "
           "message names no escape hatch" % (len(hook_sources()),
                                              len(BYPASS_VALUES)))
     return 0

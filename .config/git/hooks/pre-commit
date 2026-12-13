@@ -6,24 +6,20 @@
 # machine that runs `mise bootstrap dotfiles apply` gets both with zero
 # manual setup.
 #
-# Nine jobs, in order:
-#   1. Dash gate: block staged em/en dashes and double-hyphen stand-ins,
-#      in prose files and in code comments (dash-gate.py). Prose named as
-#      verbatim legal text is the one exemption.
-#      No bypass, by user directive 2026-10-11: fix the flagged line.
-#   2. Hardcoded absolute path gate: block a staged code line that hardcodes
+# Eight jobs, in order:
+#   1. Hardcoded absolute path gate: block a staged code line that hardcodes
 #      /home/..., /workspace/..., a username, or a hostname, per CLAUDE.md's
 #      "Avoid hardcoded absolute paths" rule. No bypass, by user directive
 #      2026-10-11: make the line relative or resolve it from an env var.
-#   3. dotfiles adhd-theme guardrail: if the repo has
+#   2. dotfiles adhd-theme guardrail: if the repo has
 #      scripts/check-adhd-themes.sh (i.e. this IS the dotfiles repo), run it
 #      in --tracked-only mode so kilo/opencode can't commit a theme that
 #      silently drops. No-op in every other repo.
-#   4. fleet skill-registry guardrail: in dotfiles or dotclaude, run
+#   3. fleet skill-registry guardrail: in dotfiles or dotclaude, run
 #      scripts/sync-fleet-skills.sh --tracked-only so a dropped skills.paths
 #      entry or an absolute/dangling fleet-skills symlink can't be committed.
 #      No-op in every other repo.
-#   5. Primary-checkout gate: refuse to commit from a repo's primary
+#   4. Primary-checkout gate: refuse to commit from a repo's primary
 #      checkout. Every change belongs in a linked worktree, so the primary
 #      stays a stable merge base for concurrent workers. The one exemption
 #      is the repo-local worktree.requireLinked config key, for repos a tool
@@ -31,36 +27,24 @@
 #      docs/things-that-look-like-bugs.md). The SKIP_PRIMARY_CHECK and
 #      GIT_REQUIRE_LINKED_WORKTREE env knobs were removed 2026-10-11 by user
 #      directive, and the blocked message advertises no bypass.
-#   6. developing-software index check: when the commit stages a skills/
+#   5. developing-software index check: when the commit stages a skills/
 #      gitlink or .gitmodules, run check-index.py --warn so an unclassified
 #      skill cannot stay invisible. Warn only until its false-positive rate
 #      is measured; no-op when the skill checkout is absent.
-#   7. Repo check task: run the repo's declared `mise run check` task. Its
+#   6. Repo check task: run the repo's declared `mise run check` task. Its
 #      failure blocks the commit, so a repo's own gate is not skipped.
-#   8. No-check notice: print "no check task declared" when the repo has no
+#   7. No-check notice: print "no check task declared" when the repo has no
 #      check task, instead of staying silent about having no gate at all.
-#   9. Chain to repo-local .githooks/pre-commit / hooks/pre-commit if present,
+#   8. Chain to repo-local .githooks/pre-commit / hooks/pre-commit if present,
 #      so per-repo hooks keep working alongside the global one.
+#
+# The dash gate (block staged em/en dashes and double-hyphen stand-ins) was
+# removed 2026-12-13 by user directive. dash-gate.py and its checker are gone;
+# em dashes in prose are no longer a commit boundary.
 set -euo pipefail
 
 DEFAULT_REQUIRE_LINKED=true
-# --- 1. dash gate ---
-# The em dash is only the most obvious form. The same prose shape arrives as an
-# en dash, a horizontal bar, or a double hyphen standing in for one. The rules
-# and the file handling live in dash-gate.py next to this hook: prose files are
-# checked line by line, code files only in their comments (ast-grep decides
-# what a comment is), so a shell end-of-options double hyphen is not a dash.
-# Prose files named like verbatim legal text are exempt by name; a code file
-# is checked in its comments whatever it is called. The boundary and the
-# reasoning are in dash-gate.py beside LEGAL_TOKEN, pinned by
-# scripts/check-dash-gate.py.
-# Resolve through the symlink: [dotfiles] links this hook into
-# ~/.config/git/hooks, and dash-gate.py sits beside the real file.
-# The SKIP_DASH_CHECK family of env hatches was removed 2026-10-11 by user
-# directive ("no more bypassing the gate"), so the gate always runs.
-python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/dash-gate.py"
-
-# --- 2. hardcoded absolute path gate ---
+# --- 1. hardcoded absolute path gate ---
 # ~/.claude/CLAUDE.md's "Avoid hardcoded absolute paths" rule, mechanised. The
 # rule survived in prose for a long time because nothing enforced it; this is
 # the check that lets the rule's text eventually be deleted from CLAUDE.md,
@@ -74,14 +58,14 @@ if [ -x "$abs_path_gate" ]; then
   "$abs_path_gate" || exit 1
 fi
 
-# --- 3. dotfiles adhd-theme guardrail (repo-dispatched) ---
+# --- 2. dotfiles adhd-theme guardrail (repo-dispatched) ---
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 theme_check="$repo_root/scripts/check-adhd-themes.sh"
 if [ -f "$theme_check" ]; then
   "$theme_check" --tracked-only
 fi
 
-# --- 4. fleet skill-registry guardrail (dotfiles + dotclaude) ---
+# --- 3. fleet skill-registry guardrail (dotfiles + dotclaude) ---
 # Two repos can break the fleet's skill wiring at commit time: dotfiles owns
 # the tracked kilo/opencode configs that declare skills.paths, and dotclaude
 # owns the generated ~/.claude/fleet-skills/ symlinks. Prefer the committing
@@ -96,7 +80,7 @@ if [ -f "$fleet_check" ]; then
     bash "$fleet_check" --tracked-only
 fi
 
-# --- 5. primary-checkout gate ---
+# --- 4. primary-checkout gate ---
 # The primary checkout is the merge base every concurrent worker reads
 # against. A commit landed there forces all of them onto a moved base, so
 # every change, regardless of size, belongs in a linked worktree. A primary
@@ -157,7 +141,7 @@ if [ -n "$commit_top" ] && [ -n "$commit_git_dir" ] \
   exit 1
 fi
 
-# --- 6. developing-software index check (warn only) ---
+# --- 5. developing-software index check (warn only) ---
 # Layer 1 of the commit-boundary checks in developing-software's
 # 03-checks.md. The skill repo is private and CI cannot see the tree this
 # machine actually has, so the global hook is the only caller that can run
@@ -192,7 +176,7 @@ if [ "$index_trigger" = 1 ]; then
   fi
 fi
 
-# --- 7. repo check task (mise) ---
+# --- 6. repo check task (mise) ---
 # Layer 2 of the same ledger: each governed repo declares one check task and
 # the hook runs the whole task, not a hand-picked subset. `tasks ls --local
 # --hidden` lists every non-global task, including hidden ones; the source
@@ -251,7 +235,7 @@ if [ "$check_declared" = 1 ]; then
     echo "pre-commit: check task declared but $repo_root is untrusted; run mise trust to enable it." >&2
   fi
 else
-  # --- 8. no-check notice ---
+  # --- 7. no-check notice ---
   if [ -n "$check_unknown" ]; then
     echo "pre-commit: could not determine whether a check task is declared ($check_unknown); commit continues unchecked." >&2
   else
@@ -259,7 +243,7 @@ else
   fi
 fi
 
-# --- 9. chain to repo-local pre-commit if present ---
+# --- 8. chain to repo-local pre-commit if present ---
 # Skipped when a repo shim already invoked us (GIT_HOOKS_CHAINED=1). That
 # shim dispatches to .githooks/pre-commit.local itself once we return, so
 # chaining here would re-enter the shim and run the gates above twice.
@@ -278,7 +262,7 @@ alt_real="$(realpath "$alt_hook" 2>/dev/null || echo "")"
 # GIT_HOOKS_CHAINED goes on every exec here, matching pre-push:198. Without
 # it, a repo that carries the tracked shim but whose core.hooksPath still
 # points at this directory (a fresh clone on a dotfiles machine that has not
-# run install-githooks) gets both gates twice: this hook runs sections 1-3,
+# run install-githooks) gets both gates twice: this hook runs the gates first,
 # execs .githooks/pre-commit, and the shim, seeing no flag, invokes this
 # hook again from the top.
 if [ -n "$local_real" ] && [ "$local_real" != "$self_path" ] && [ -x "$local_hook" ]; then
