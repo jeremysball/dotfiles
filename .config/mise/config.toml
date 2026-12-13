@@ -60,6 +60,9 @@ bun    = "latest"
 go     = "latest"
 python = "latest"
 uv     = "latest"
+ 
+# The Cloudflare CLI installs the `cf` and `cloudflare` commands.
+cloudflare-cf = "1.1.0"
 
 # llm shell pipe tool. Not in mise's registry under a bare `mods` name, so
 # the aqua backend is named explicitly.
