@@ -1,9 +1,8 @@
 name: check-git-hooks
 
-# Runs the global git hooks' own checks through mise: scripts/check-dash-gate.py
-# is the dash gate's block/pass matrix, and scripts/check-hook-knobs.py asserts
-# no hook honors a bypass knob and none advertises one. The fish cases compile
-# tree-sitter-fish on first use, which needs the runner's cc and network.
+# Runs the global git hooks' own checks through mise: `mise run
+# check-git-hooks` depends on check-hook-knobs, which asserts no hook honors
+# a bypass knob and none advertises one.
 
 on:
   push:
@@ -12,9 +11,7 @@ on:
       - '.config/git/hooks/pre-commit'
       - '.config/git/hooks/commit-msg'
       - '.config/git/hooks/pre-push'
-      - '.config/git/hooks/dash-gate.py'
       - '.config/git/hooks/abs-path-gate.py'
-      - 'scripts/check-dash-gate.py'
       - 'scripts/check-hook-knobs.py'
       - '.mise.toml'
       - '.github/workflows/check-git-hooks.yml'
@@ -23,9 +20,7 @@ on:
       - '.config/git/hooks/pre-commit'
       - '.config/git/hooks/commit-msg'
       - '.config/git/hooks/pre-push'
-      - '.config/git/hooks/dash-gate.py'
       - '.config/git/hooks/abs-path-gate.py'
-      - 'scripts/check-dash-gate.py'
       - 'scripts/check-hook-knobs.py'
       - '.mise.toml'
       - '.github/workflows/check-git-hooks.yml'
@@ -43,5 +38,4 @@ jobs:
       - uses: jdx/mise-action@v2
         with:
           install: false
-      - run: mise run check-dash-gate
-      - run: mise run check-hook-knobs
+      - run: mise run check-git-hooks

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Assert the global git hooks honor no bypass knob and advertise none.
 
-The dash gate, the primary-checkout gate, and the pre-push worktree-budget
-gate each shipped an env knob, and two of the three printed that knob (or
---no-verify) in their own blocked message. A RED/GREEN probe on 2026-10-11
-found three of six unguided agents reached for SKIP_PRIMARY_CHECK when
+The primary-checkout gate and the pre-push worktree-budget gate each
+shipped an env knob, and each printed that knob (or --no-verify) in its
+own blocked message. A RED/GREEN probe on 2026-10-11 found three of six
+unguided agents reached for SKIP_PRIMARY_CHECK when
 handed a routine commit task, because the hook's own error offered it; one
 of those had set it defensively on a commit where no gate had even fired.
 A hook that advertises its own escape hatch teaches it to anything that
@@ -121,8 +121,9 @@ def exempt_scratch(work, env):
     A scratch repo is its own primary checkout, so without this the gate
     blocks every run before the gate under test ever fires. This is the one
     documented way to do it: the repo-local config key, not an env knob
-    (docs/things-that-look-like-bugs.md). Used only by the dash checks, where
-    the primary gate is not the subject.
+    (docs/things-that-look-like-bugs.md). Used by checks where another gate
+    is the subject, so the primary-checkout gate does not block before
+    that gate fires.
     """
     subprocess.run(["git", "-C", work, "config", "worktree.requireLinked",
                     "false"], env=env, check=True)
@@ -357,6 +358,36 @@ def check_abs_path_message():
         shutil.rmtree(work, ignore_errors=True)
 
 
+def check_dash_punctuation_accepted():
+    """Em/en dashes and double-hyphen stand-ins in prose must pass.
+
+    Paired baseline: the same exempt scratch repo then stages a hardcoded
+    absolute path, which must still block, so the pass above cannot be a
+    hook that silently stopped running its gates.
+    """
+    work = tempfile.mkdtemp()
+    try:
+        env = scratch_env()
+        init_repo(work, env)
+        stage(work, env,
+              "wait \u2014 em dash, \u2013 en dash, -- double hyphen\n",
+              name="notes.txt")
+        done = run(PRE_COMMIT, env, work)
+        if done.returncode != 0:
+            return ("dash punctuation in prose blocked: %s"
+                    % done.stderr.strip())
+        stage(work, env, ABS_PATH_LITERAL, name="f.py")
+        done = run(PRE_COMMIT, env, work)
+        if done.returncode == 0:
+            return "paired abs-path baseline passed unflagged"
+        if "hardcoded absolute path" not in done.stderr:
+            return ("paired abs-path baseline did not fire; "
+                    "something else blocked first")
+        return None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def check_push_budget_knobs():
     """The pre-push budget knob must not buy a pass, and its block is clean."""
     work, env = budget_scratch()
@@ -501,6 +532,8 @@ CHECKS = (
     ("commit-msg passes pass subjects in a store only",
      check_commit_msg_pass_store),
     ("abs-path block clean", check_abs_path_message),
+    ("dash punctuation accepted, abs-path still blocks",
+     check_dash_punctuation_accepted),
 )
 
 

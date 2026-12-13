@@ -57,7 +57,7 @@ repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 global_hook="${XDG_CONFIG_HOME:-$HOME/.config}/git/hooks/$hook_name"
 self_path="$(realpath "$0")"
 
-# 1. global gates (em dash, worktree budget, ...), when dotfiles are applied.
+# 1. global gates (primary checkout, worktree budget, ...), when dotfiles are applied.
 #    Skipped when the global hook is what invoked us, so we do not loop.
 if [ -z "${GIT_HOOKS_CHAINED:-}" ] && [ -x "$global_hook" ]; then
   GIT_HOOKS_CHAINED=1 "$global_hook" "$@"
@@ -180,8 +180,8 @@ install_one() {
   # worktree that has the shim still commits through the primary checkout's
   # unshimmed hook, and the global gates never fire where the commits are
   # actually made. Verified 2026-09-03 on a scratch repo: identical shims,
-  # em dash blocked under `.githooks`, committed clean under the absolute
-  # form.
+  # a gated commit blocked under `.githooks`, committed clean under the
+  # absolute form.
   #
   # $root, not the primary checkout. core.hooksPath is repo-wide config, and
   # `git -C <linked worktree> config` already writes to the shared config

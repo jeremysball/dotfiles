@@ -38,9 +38,6 @@
 #   8. Chain to repo-local .githooks/pre-commit / hooks/pre-commit if present,
 #      so per-repo hooks keep working alongside the global one.
 #
-# The dash gate (block staged em/en dashes and double-hyphen stand-ins) was
-# removed 2026-12-13 by user directive. dash-gate.py and its checker are gone;
-# em dashes in prose are no longer a commit boundary.
 set -euo pipefail
 
 DEFAULT_REQUIRE_LINKED=true

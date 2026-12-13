@@ -193,9 +193,9 @@ its helpers depend on both. `bash scripts/test/pinned-install.test.sh` runs the
 library and both scripts in a scratch `HOME`, XDG tree and mise data directory,
 with a throwaway package built from a throwaway git repository, and fails if the
 real installs or `conf.d` fragments changed or could not be read while it ran.
-`mise run test-scripts`
-runs the same file; that task is hidden so a bootstrap never runs it. The repo
-has no CI, so nothing runs the tests unless you do. They do not run the
+`mise run test-scripts` from this directory runs the same file; that task
+is hidden so a bootstrap never runs it. The repo has no CI, so nothing
+runs the tests unless you do. They do not run the
 `install-ladder-cli` task.
 
 To bump `review-axi`, put the new full SHA in `mise.toml` and re-run the task. To
