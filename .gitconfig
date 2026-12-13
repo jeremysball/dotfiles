@@ -19,8 +19,8 @@
 	# pre-push, post-checkout). Tracked here so every machine that runs
 	# `mise bootstrap dotfiles apply` gets hooks wired with zero manual
 	# setup. Git expands ~/ in config path values. The pre-commit runs the
-	# adhd-theme guardrail in the dotfiles repo and the dash gate, which
-	# blocks em and en dashes plus double-hyphen stand-ins; the pre-push
+	# adhd-theme guardrail in the dotfiles repo, the hardcoded-path and
+	# primary-checkout gates, and the repo check task; the pre-push
 	# enforces the open-worktree budget (cap via worktree.maxOpen or
 	# GIT_MAX_WORKTREES, classifier via worktree.auditBin).
 	hooksPath = /home/jeremy/.config/git/hooks

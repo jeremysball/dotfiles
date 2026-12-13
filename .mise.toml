@@ -15,7 +15,7 @@ run = "bats tests"
 
 # Hook self-checks. check-hook-knobs is the knob-inertness and
 # no-advertisement scan across all three hooks. check-git-hooks runs it.
-# (The dash gate and its check-dash-gate matrix were removed 2026-12-13.)
+
 [tasks.check-fleet-context-cap]
 description = "Assert every dispatch route is capped at the fleet default, with declared exceptions (scripts/check-fleet-context-cap.py)"
 run = "python3 scripts/check-fleet-context-cap.py"

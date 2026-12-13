@@ -6,7 +6,7 @@
 # them in this bundled mise.toml scopes them to dotfiles bootstrap: run
 # with `mise -C ~/.dotfiles/mise-en-system run <task>` (or the `mise-sys`
 # fish function, which wraps exactly that) from anywhere, or `mise run
-# <task>` from inside the dotfiles checkout.
+# <task>` from inside the bundled `mise-en-system/` directory itself.
 #
 # Bootstrap contract: dotfiles' init.sh runs EVERY task listed by `mise
 # tasks ls` here, one at a time, in `depends` order, and reports each one's

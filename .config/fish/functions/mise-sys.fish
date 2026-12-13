@@ -6,7 +6,7 @@ function mise-sys --description "Run a mise-en-system task (mise -C <dotfiles>/m
     set -l repo (path dirname (path dirname (path dirname (path dirname (path resolve (functions --details mise-sys))))))
     set -l dir $repo/mise-en-system
     if not test -f $dir/mise.toml
-        echo "mise-sys: $dir/mise.toml not found: run ./init.sh in $repo first" >&2
+        echo "mise-sys: $dir/mise.toml not found: restore it with 'git -C \"$repo\" restore --source=HEAD -- mise-en-system/mise.toml' or update/re-clone the checkout in $repo" >&2
         return 1
     end
     mise -C $dir run $argv
