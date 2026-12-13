@@ -1,0 +1,872 @@
+# Personal install/bootstrap tasks. Deliberately NOT in dotfiles'
+# ~/.config/mise/config.toml: that file is loaded globally by mise (it's
+# what puts [tools] on PATH from any directory), and a global [tasks] table
+# rides along with it, so every one of these tasks would show up in `mise
+# tasks`/`mise run` from inside every other project on the machine. Keeping
+# them in this bundled mise.toml scopes them to dotfiles bootstrap: run
+# with `mise -C ~/.dotfiles/mise-en-system run <task>` (or the `mise-sys`
+# fish function, which wraps exactly that) from anywhere, or `mise run
+# <task>` from inside the dotfiles checkout.
+#
+# Bootstrap contract: dotfiles' init.sh runs EVERY task listed by `mise
+# tasks ls` here, one at a time, in `depends` order, and reports each one's
+# result. So a task added here runs on the next bootstrap with no edit to
+# init.sh, and that puts three rules on every task:
+#   - Idempotent. A second run converges instead of failing (guard clones,
+#     pass --needed/--noconfirm to pacman).
+#   - Ordering lives in `depends`, not in init.sh.
+#   - A task that must never run unattended (it rewrites tracked files,
+#     needs a human decision) sets `hide = true`. Hidden tasks drop out of
+#     the listing init.sh enumerates and stay runnable by name.
+
+[tasks.install-serper-axi]
+depends = ["install-secrets"]
+description = "Build serp-axi (the CLI from jeremysball/serper-axi, not on npm) from the commit scripts/serp-axi-pin.sh declares and pin it as a global mise tool, so the serp-axi shim resolves in projects that pin their own node. Leaves ~/projects/serper-axi alone. Idempotent: a commit that is already built is reused. Moves only the parent; install-ladder-cli builds and moves both."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The commit, the node that builds it and the repo URL are declared once, in
+# scripts/serp-axi-pin.sh. install-ladder-cli reads the same file, because the
+# Python child and this parent have to be one commit.
+. "$MISE_PROJECT_ROOT/scripts/serp-axi-pin.sh"
+
+bash "$MISE_PROJECT_ROOT/scripts/install-axi-from-git.sh" \
+    serp-axi "$SERP_AXI_PARENT_URL" "$SERP_AXI_REV" "$SERP_AXI_BUILD_NODE"
+
+echo "install-serper-axi: done. Export SERPER_API_KEY before running serp-axi."
+'''
+
+[tasks.install-ladder-cli]
+# Hidden: a bootstrap runs every visible task, and this one builds over the
+# network, installs Python and uv, and can download a 1.3 GB browser. Run it by
+# name (`mise-sys install-ladder-cli`) after bootstrap. README.md has the order
+# and cache rules, so this description does not restate them.
+hide = true
+description = "Install ladder-cli (the Python child behind serp-axi scrape --ladder) and its parent serp-axi from the commit scripts/serp-axi-pin.sh declares, with locked browser dependencies; see the install-ladder-cli section of README.md for the ordering and cache rules."
+tools = { python = "3.14.8", uv = "0.12.23" }
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The storage layout, lock, exact-commit fetch, active-tool lookup and conf.d
+# path are shared with scripts/install-axi-from-git.sh and scripts/pin-axi.sh.
+PINNED_PROG=install-ladder-cli
+. "$MISE_PROJECT_ROOT/scripts/lib/pinned-install.sh"
+
+# serp-axi and ladder-cli talk over a numbered protocol and a parent refuses a
+# child that speaks another number, so the two must be one commit. The commit is
+# declared once, in scripts/serp-axi-pin.sh, which install-serper-axi reads too.
+# This task builds the parent at it as well, so it does not depend on
+# install-serper-axi having run, and cannot find the parent at another commit.
+. "$MISE_PROJECT_ROOT/scripts/serp-axi-pin.sh"
+REV="$SERP_AXI_REV"
+pinned_check_rev "$REV"
+
+# One build directory per commit, per Python and uv version and per build recipe
+# (the BUILD_KEY). A new Python or a changed recipe builds beside the old one,
+# which keeps running until the new one has passed its checks; the superseded
+# one is removed at the very end.
+BASE="$(pinned_data_home)/ladder-cli"
+UV_SYNC_ARGS=(--no-python-downloads --frozen --extra browsers)
+BUILD_CONSTRAINT="hatchling==1.27.0"
+BUILD_RECIPE="uv sync ${UV_SYNC_ARGS[*]}; ${BUILD_CONSTRAINT}"
+BUILD_KEY="$(pinned_build_key "$BUILD_RECIPE" 'python --version' 'uv --version')"
+ROOT="$(pinned_generation_dir "$BASE" "$REV" "$BUILD_KEY")"
+PROJECT="$ROOT/source/ladder-cli"
+PARENT_PREFIX="$(pinned_axi_prefix serp-axi "$REV")"
+PARENT_SOURCE="$(pinned_axi_root serp-axi "$REV")/source"
+BIN="$HOME/.local/bin/ladder-cli"
+
+mkdir -p "$HOME/.local/bin"
+pinned_lock "$BASE"
+
+if [ -e "$BIN" ] && [ ! -L "$BIN" ]; then
+    pinned_fail "$BIN is not a symlink; refusing to overwrite it"
+fi
+
+# The parent at REV, built and smoke-tested but not pinned: the pin moves only
+# after the child is verified, below.
+bash "$MISE_PROJECT_ROOT/scripts/install-axi-from-git.sh" --build-only \
+    serp-axi "$SERP_AXI_PARENT_URL" "$REV" "$SERP_AXI_BUILD_NODE"
+PARENT_VERSION="$(pinned_axi_version serp-axi "$REV")"
+
+# The marker is written last, after the checks below pass, so a directory without
+# it is a failed build and is discarded. Only this directory: a matching marker
+# means a finished build and is reused without reading the parent's tree again,
+# and an unreadable marker stops the run instead of being taken for a failed
+# build. The protocol number below still comes from the source that built the
+# parent.
+if ! pinned_complete_matches "$ROOT" "$BUILD_KEY" ||
+    [ ! -x "$PROJECT/.venv/bin/ladder-cli" ]; then
+    rm -rf "$ROOT"
+    mkdir -p "$ROOT/source"
+    # The parent build above fetched this commit once and unpacked the whole
+    # tree, ladder-cli included. Copy the child out of it instead of fetching
+    # the same commit a second time.
+    [ -d "$PARENT_SOURCE/ladder-cli" ] ||
+        pinned_fail "the parent build of $REV has no $PARENT_SOURCE/ladder-cli; rebuild it with install-serper-axi or this task"
+    cp -a "$PARENT_SOURCE/ladder-cli" "$ROOT/source/ladder-cli"
+    uv sync --project "$PROJECT" --python "$(command -v python)" \
+        "${UV_SYNC_ARGS[@]}" \
+        --config-file <(printf 'build-constraint-dependencies = ["%s"]\n' "$BUILD_CONSTRAINT")
+fi
+
+# The number the parent at REV sends and expects, read from the source that
+# built the parent binary, so it cannot drift from the URL the parent came from
+# or from a copy of the number here.
+[ -f "$PARENT_SOURCE/src/ladder.ts" ] ||
+    pinned_fail "the parent build of $REV has no $PARENT_SOURCE/src/ladder.ts; rebuild it with install-serper-axi or this task"
+PARENT_PROTOCOL="$(sed -nE 's/^export const LADDER_PROTOCOL = ([0-9]+);.*/\1/p' \
+    "$PARENT_SOURCE/src/ladder.ts")"
+if [ -z "$PARENT_PROTOCOL" ]; then
+    pinned_fail "found no 'export const LADDER_PROTOCOL = N;' in $PARENT_SOURCE/src/ladder.ts at $REV"
+fi
+
+"$PROJECT/.venv/bin/python" - "$PROJECT/.venv/bin/ladder-cli" "$PARENT_PROTOCOL" "$ROOT/browser-checked" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+# The parent reads NDJSON and judges only a ready-shaped line: startup output
+# before the handshake (a venv banner, a deprecation warning, a blank line) is
+# skipped, and fields it does not know are ignored. Do the same, or this check
+# refuses a pair the parent accepts.
+child = subprocess.run([sys.argv[1]], input="", text=True, capture_output=True, timeout=10, check=True)
+ready = None
+for line in child.stdout.splitlines():
+    try:
+        message = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if isinstance(message, dict) and message.get("ready") is True:
+        ready = message
+        break
+# Explicit exits, not `assert`: python -O and PYTHONOPTIMIZE=1 remove asserts,
+# and this is the check that refuses a child speaking another protocol.
+if ready is None:
+    raise SystemExit(f"ladder-cli printed no ready line: {child.stdout!r}")
+if ready.get("protocol") != int(sys.argv[2]):
+    raise SystemExit(f"ladder-cli ready line {ready!r}, expected protocol {sys.argv[2]}")
+
+# The Camoufox launch is the expensive part (seconds, or a 1.3 GB download when
+# none is installed), so it is skipped while the browser this build checked is
+# still executable. A missing or unusable marker runs the check again and
+# rewrites the marker, so clearing the browser cache is noticed.
+marker = sys.argv[3]
+binary = ""
+if os.path.isfile(marker):
+    with open(marker, encoding="utf-8") as recorded:
+        candidate = recorded.read().strip()
+    if candidate and os.access(candidate, os.X_OK):
+        binary = candidate
+if not binary:
+    from camoufox.exceptions import CamoufoxNotInstalled, UnsupportedVersion
+    from camoufox.pkgman import camoufox_path, launch_path
+    from camoufox.sync_api import Camoufox
+
+    try:
+        binary = launch_path(camoufox_path(download_if_missing=False))
+    except (CamoufoxNotInstalled, UnsupportedVersion):
+        # No build argument: fetch the browser the installed camoufox (pinned by
+        # the child's lockfile) selects, not a second copy of its constant.
+        subprocess.run(
+            [sys.executable, "-m", "camoufox", "fetch"],
+            stdin=subprocess.DEVNULL, check=True,
+        )
+        binary = launch_path(camoufox_path(download_if_missing=False))
+
+    if not os.access(binary, os.X_OK):
+        raise SystemExit(f"Camoufox executable is unavailable: {binary}")
+    with Camoufox(headless=True, executable_path=binary) as browser:
+        page = browser.new_page()
+        page.set_content("<title>ladder-install-check</title>")
+        if page.title() != "ladder-install-check":
+            raise SystemExit("Camoufox page smoke test failed")
+    with open(marker, "w", encoding="utf-8") as recorded:
+        recorded.write(binary + "\n")
+PY
+
+pinned_write_complete "$ROOT" "$BUILD_KEY"
+
+# The parent mise runs has to be the build of exactly REV at the path the layout
+# names. pin-axi.sh will check that mise reports PARENT_VERSION active from
+# $HOME; this checks what that already-verified label resolves to, before the
+# pin moves.
+PARENT_TARGET="$(pinned_install_dir serp-axi "$PARENT_VERSION")"
+if [ "$PARENT_TARGET" != "$(readlink -f "$PARENT_PREFIX")" ]; then
+    pinned_fail "mise's npm:serp-axi@$PARENT_VERSION resolves to ${PARENT_TARGET:-unknown, mise reported no path}, not the build of $REV at $PARENT_PREFIX"
+fi
+
+# Everything that needs the network or a build has run. Write and check the
+# fragment next; a failure here still leaves the previous pair running, because
+# the pin and the child link have not moved.
+CONF_DIR="$(pinned_conf_dir)"
+mkdir -p "$CONF_DIR"
+mise set --file "$CONF_DIR/ladder-cli.toml" "SERP_AXI_LADDER_BIN=$BIN"
+
+# Written is not effective: ask mise what a process started from $HOME sees. The
+# variable is unset first, because this task's own environment may still carry the
+# value from an earlier run and would make a fragment mise ignores look fine.
+# MISE_EXEC_AUTO_INSTALL=0 keeps this read from installing every tool the home
+# config names: a missing one is reported by mise rather than fetched here. Only
+# printenv's "unset" status is absorbed; a config mise cannot parse still stops
+# the run instead of looking like an override.
+if ! EFFECTIVE="$(pinned_from_home env -u SERP_AXI_LADDER_BIN MISE_EXEC_AUTO_INSTALL=0 mise exec -c 'printenv SERP_AXI_LADDER_BIN || true')"; then
+    pinned_fail "mise exec could not read the environment from $HOME, so SERP_AXI_LADDER_BIN cannot be checked (see: cd ~ && mise env)"
+fi
+if [ "$EFFECTIVE" != "$BIN" ]; then
+    pinned_fail "wrote SERP_AXI_LADDER_BIN=$BIN to $CONF_DIR/ladder-cli.toml, but from $HOME mise resolves it to '${EFFECTIVE:-nothing}'; another mise setting overrides the fragment (see: cd ~ && mise env)"
+fi
+
+# Every check that can fail has passed. What is left is local writes: pin the
+# parent, link the child. Parent first, so a parent that cannot be pinned leaves
+# the old child linked next to the old parent.
+bash "$MISE_PROJECT_ROOT/scripts/pin-axi.sh" serp-axi "$PARENT_VERSION"
+
+ln -sfn "$PROJECT/.venv/bin/ladder-cli" "$BIN"
+
+# Last, so a run that failed anywhere above leaves the previous build in place.
+pinned_prune_builds "$BASE" "$REV" "$ROOT" | while IFS= read -r removed; do
+    echo "install-ladder-cli: removed the superseded build $removed"
+done
+echo "install-ladder-cli: installed $BIN at $REV with serp-axi $PARENT_VERSION (rungs 1-4; install-chromium and install-xvfb for 3-4)"
+'''
+
+[tasks.test-scripts]
+# Hidden: init.sh runs every visible task unattended, and this one only checks
+# the scripts, which does nothing for a bootstrap. Run it by name after editing
+# scripts/lib/pinned-install.sh, install-axi-from-git.sh or pin-axi.sh.
+hide = true
+description = "Run the tests for scripts/lib/pinned-install.sh and the two scripts that source it. Every test runs in a scratch HOME, XDG tree and MISE_DATA_DIR and the last one fails if the real installs changed. Needs node 26.5.1 installed under mise for the build tests; without it they are reported as skipped. Does not run the install-ladder-cli task itself, which needs the network, Python 3.14.8 and a browser download of over 1 GB."
+run = 'bash "$MISE_PROJECT_ROOT/scripts/test/pinned-install.test.sh"'
+
+[tasks.install-review-axi]
+description = "Build review-axi (jeremysball/review-axi, not on npm) from one pinned commit and pin it as a global mise tool, so the review-axi shim resolves in projects that pin their own node. Credentials are provisioned separately. Idempotent: a commit that is already built is reused."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The pin. To bump: set a full commit SHA from jeremysball/review-axi and re-run
+# the task. BUILD_NODE runs npm ci and the build and is the node that repo's
+# own .mise.toml pins at this commit. Each task keeps its own value on purpose:
+# the two repos can move to different nodes independently.
+REVIEW_AXI_REV="93aa5b4bf47d4e21418ad608670f1238eb57982b"
+BUILD_NODE="26.5.1"
+
+bash "$MISE_PROJECT_ROOT/scripts/install-axi-from-git.sh" \
+    review-axi https://github.com/jeremysball/review-axi.git "$REVIEW_AXI_REV" "$BUILD_NODE"
+'''
+
+[tasks.install-gh-axi]
+description = "Pin npm:gh-axi in a global mise conf.d fragment and install it, so the gh-axi shim resolves in projects that pin their own node. Idempotent: mise use --path leaves the fragment alone when it already pins this version, and skips a version that is already installed."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The pin. To bump: edit this line and re-run the task.
+GH_AXI_VERSION="0.1.52"
+
+bash "$MISE_PROJECT_ROOT/scripts/pin-axi.sh" gh-axi "$GH_AXI_VERSION"
+'''
+
+[tasks.install-secrets]
+description = "Clone jeremysball/secret-management (scripts) and jeremysball/password-store (encrypted data) if missing, then run secret-management's installer. Idempotent: skips any clone whose target dir already exists. For updates, use secrets-sync instead."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPTS_DIR="$HOME/projects/secret-management"
+STORE_DIR="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+
+mkdir -p "$HOME/projects"
+
+if [ -d "$SCRIPTS_DIR" ]; then
+    echo "install-secrets: $SCRIPTS_DIR already exists, skipping clone"
+else
+    git clone https://github.com/jeremysball/secret-management.git "$SCRIPTS_DIR"
+fi
+
+if [ -d "$STORE_DIR" ]; then
+    echo "install-secrets: $STORE_DIR already exists, skipping clone"
+else
+    git clone https://github.com/jeremysball/password-store.git "$STORE_DIR"
+fi
+
+bash "$SCRIPTS_DIR/install.sh"
+
+echo "install-secrets: done. Run 'secrets-unlock' from a real terminal to decrypt secrets for this session."
+'''
+
+[tasks.exempt-tool-owned-repos]
+description = "Set the repo-local `worktree.requireLinked false` in repos a tool commits to from its one checkout (the pass store), so dotfiles' pre-commit primary-checkout gate lets those commits through. Idempotent; skips a repo that is missing or fails its ownership check, and fails if the key is set globally."
+# The key lives in .git/config, which git never tracks, so every fresh clone
+# of the store comes back with the gate on and pass commits blocked. That is
+# why this is a bootstrap task rather than a one-off command: it re-declares
+# the exemption after install-secrets clones the store.
+# Each repo is exempted only if its ownership marker exists. A path that
+# turns into an ordinary project must not inherit an exemption from this
+# list. See docs/things-that-look-like-bugs.md in dotfiles.
+depends = ["install-secrets"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The gate reads the key with --local, so a global one does nothing for the
+# gate. Its only effect is to make every repo look exempt to a reader, so
+# treat it as a misconfiguration and stop.
+if global="$(git config --global --get worktree.requireLinked)"; then
+  echo "exempt-tool-owned-repos: worktree.requireLinked=$global is set globally; remove it: git config --global --unset worktree.requireLinked" >&2
+  exit 1
+fi
+
+# Pairs of <repo dir> <marker file at its top level that proves the tool
+# owns it>. Walked with shift rather than array indexing: mise renders run
+# scripts as Tera templates, and the brace-hash in a bash array length opens
+# a Tera comment.
+# The leading x keeps set from reading a dir that starts with a dash as an
+# option.
+set x \
+  "${PASSWORD_STORE_DIR:-$HOME/.password-store}" .gpg-id
+shift
+
+while [ "$#" -ge 2 ]; do
+  dir="$1" marker="$2"
+  shift 2
+  if ! top="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)"; then
+    echo "exempt-tool-owned-repos: $dir is not a git repo, skipping"
+    continue
+  fi
+  if [ ! -e "$top/$marker" ]; then
+    echo "exempt-tool-owned-repos: $top has no $marker, so nothing shows a tool owns it; skipping" >&2
+    continue
+  fi
+  git -C "$top" config --local worktree.requireLinked false
+  echo "exempt-tool-owned-repos: $top: worktree.requireLinked=$(git -C "$top" config --local --get worktree.requireLinked)"
+done
+'''
+
+[tasks.secrets-sync]
+# Hidden: it reads ssh/shared through pass, which needs an unlocked GPG key
+# that a fresh bootstrap doesn't have yet. Run it by name after secrets-unlock.
+hide = true
+description = "Pull secret-management and password-store to latest, adopt any new entries into pass, and re-run the installer. Idempotent: safe to re-run whenever secrets seem stale; replaces re-running install-secrets for updates."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPTS_DIR="$HOME/projects/secret-management"
+STORE_DIR="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+
+mkdir -p "$HOME/projects"
+
+# --- pull or clone secret-management (scripts / config) ---
+if [ -d "$SCRIPTS_DIR/.git" ]; then
+    echo "secrets-sync: pulling $SCRIPTS_DIR"
+    if ! git -C "$SCRIPTS_DIR" pull --ff-only; then
+        echo "secrets-sync: pull failed for $SCRIPTS_DIR (dirty or diverged). Resolve manually, then re-run." >&2
+        exit 1
+    fi
+elif [ -d "$SCRIPTS_DIR" ]; then
+    echo "secrets-sync: $SCRIPTS_DIR exists but is not a git repo, skipping pull" >&2
+else
+    echo "secrets-sync: cloning secret-management"
+    git clone https://github.com/jeremysball/secret-management.git "$SCRIPTS_DIR"
+fi
+
+# --- pull or clone password-store (ciphertext) ---
+if [ -d "$STORE_DIR/.git" ]; then
+    echo "secrets-sync: pulling $STORE_DIR"
+    # pass wraps git with its own gpg-id handling, but plain git pull is equivalent and avoids pass's extra checks
+    BEFORE_SHA=$(git -C "$STORE_DIR" rev-parse HEAD 2>/dev/null || echo "")
+    if ! git -C "$STORE_DIR" pull --ff-only; then
+        echo "secrets-sync: pull failed for $STORE_DIR (dirty or diverged: did you edit a secret without committing?). Resolve with 'pass git status' and re-run." >&2
+        exit 1
+    fi
+    AFTER_SHA=$(git -C "$STORE_DIR" rev-parse HEAD 2>/dev/null || echo "")
+    if [ -n "$BEFORE_SHA" ] && [ -n "$AFTER_SHA" ] && [ "$BEFORE_SHA" != "$AFTER_SHA" ]; then
+        echo "secrets-sync: password-store updated $BEFORE_SHA -> $AFTER_SHA"
+        git -C "$STORE_DIR" log --oneline "$BEFORE_SHA..$AFTER_SHA" 2>/dev/null | head -n 20 || true
+        if git -C "$STORE_DIR" diff --name-only "$BEFORE_SHA" "$AFTER_SHA" 2>/dev/null | grep -q "global/env.gpg"; then
+            echo "secrets-sync: global/env changed: run 'secrets-unlock' from a real terminal to refresh \$XDG_RUNTIME_DIR/secrets/global.env"
+        fi
+    else
+        echo "secrets-sync: password-store already up to date"
+    fi
+elif [ -d "$STORE_DIR" ]; then
+    echo "secrets-sync: $STORE_DIR exists but is not a git repo, skipping pull" >&2
+else
+    echo "secrets-sync: cloning password-store"
+    git clone https://github.com/jeremysball/password-store.git "$STORE_DIR"
+    # A fresh clone has no repo-local exemption, so pass commits would hit
+    # the primary-checkout gate. --skip-deps: install-secrets is what this
+    # task replaces for updates, so do not re-run it here.
+    mise -C "$MISE_CONFIG_ROOT" run --skip-deps exempt-tool-owned-repos
+fi
+
+# --- adopt: re-run installer to (re-)link any new/changed scripts ---
+echo "secrets-sync: re-linking via $SCRIPTS_DIR/install.sh"
+bash "$SCRIPTS_DIR/install.sh"
+
+# --- adopt SSH pubkeys from pass if present (optional, no-op if no ssh/ tree) ---
+# Convention: any entry under ssh/authorized_keys/* is one authorized_keys line.
+# Secrets-sync rebuilds ~/.ssh/authorized_keys from those entries plus any
+# existing non-pass-managed keys it finds (preserved). This makes `pass insert
+# ssh/authorized_keys/<host>` + `pass git push` + `secrets-sync` distribute a
+# new pubkey without manual authorized_keys editing.
+if command -v pass >/dev/null 2>&1 && pass ls 2>/dev/null | grep -q "ssh"; then
+    if pass ls ssh/authorized_keys 2>/dev/null | grep -q "authorized_keys"; then
+        echo "secrets-sync: adopting ssh pubkeys from pass ssh/authorized_keys/*"
+        mkdir -p "$HOME/.ssh"
+        chmod 700 "$HOME/.ssh"
+        TMP_AK=$(mktemp)
+        # collect every entry under ssh/authorized_keys (recursive)
+        pass find ssh/authorized_keys 2>/dev/null \
+            | grep "ssh/authorized_keys/" \
+            | sed 's/.*ssh\/authorized_keys\///' \
+            | while IFS= read -r name; do
+                if [ -n "$name" ]; then
+                    pass show "ssh/authorized_keys/$name" 2>/dev/null || true
+                fi
+            done > "$TMP_AK"
+        if [ -s "$TMP_AK" ]; then
+            # de-duplicate while preserving order (awk !seen)
+            awk '!seen[$0]++' "$TMP_AK" > "$HOME/.ssh/authorized_keys"
+            chmod 600 "$HOME/.ssh/authorized_keys"
+            echo "secrets-sync: wrote $HOME/.ssh/authorized_keys ($(wc -l < "$HOME/.ssh/authorized_keys") keys from pass)"
+        else
+            echo "secrets-sync: no pubkeys found under ssh/authorized_keys/*, leaving authorized_keys unchanged"
+        fi
+        rm -f "$TMP_AK"
+    fi
+    # also support single shared key at ssh/shared (private) + ssh/shared.pub pattern:
+    # ssh/shared holds the private key (multiline), ssh/shared.pub holds the public line.
+    # On each host, ensure ~/.ssh/id_ed25519 and ~/.ssh/id_ed25519.pub match pass, and
+    # that the pub is in authorized_keys so the tailnet trusts itself.
+    if pass show ssh/shared >/dev/null 2>&1; then
+        mkdir -p "$HOME/.ssh"
+        chmod 700 "$HOME/.ssh"
+        TMP_PRIV=$(mktemp)
+        pass show ssh/shared > "$TMP_PRIV"
+        if [ ! -f "$HOME/.ssh/id_ed25519" ]; then
+            cp "$TMP_PRIV" "$HOME/.ssh/id_ed25519"
+            chmod 600 "$HOME/.ssh/id_ed25519"
+            echo "secrets-sync: adopted ssh/shared -> ~/.ssh/id_ed25519"
+        elif ! cmp -s "$TMP_PRIV" "$HOME/.ssh/id_ed25519" 2>/dev/null; then
+            BACKUP="$HOME/.ssh/id_ed25519.bak.$(date +%s)"
+            cp "$HOME/.ssh/id_ed25519" "$BACKUP"
+            cp "$TMP_PRIV" "$HOME/.ssh/id_ed25519"
+            chmod 600 "$HOME/.ssh/id_ed25519"
+            echo "secrets-sync: updated ~/.ssh/id_ed25519 from pass (backup $BACKUP)"
+        fi
+        rm -f "$TMP_PRIV"
+        # derive PUB from pass if available, otherwise from the private key we just ensured
+        PUB=""
+        if pass show ssh/shared.pub >/dev/null 2>&1; then
+            PUB=$(pass show ssh/shared.pub 2>/dev/null | head -n 1 | tr -d '\r')
+        elif command -v ssh-keygen >/dev/null 2>&1 && [ -f "$HOME/.ssh/id_ed25519" ]; then
+            PUB=$(ssh-keygen -y -f "$HOME/.ssh/id_ed25519" 2>/dev/null || true)
+            if [ -n "$PUB" ]; then
+                PUB="$PUB shared@pass"
+            fi
+        fi
+        if [ -n "$PUB" ]; then
+            echo "$PUB" > "$HOME/.ssh/id_ed25519.pub"
+            chmod 644 "$HOME/.ssh/id_ed25519.pub"
+            touch "$HOME/.ssh/authorized_keys"
+            chmod 600 "$HOME/.ssh/authorized_keys"
+            if ! grep -qxF "$PUB" "$HOME/.ssh/authorized_keys" 2>/dev/null; then
+                echo "$PUB" >> "$HOME/.ssh/authorized_keys"
+                chmod 600 "$HOME/.ssh/authorized_keys"
+                echo "secrets-sync: adopted ssh/shared.pub into authorized_keys"
+            fi
+        fi
+    elif pass show ssh/shared.pub >/dev/null 2>&1; then
+        PUB=$(pass show ssh/shared.pub 2>/dev/null | head -n 1 | tr -d '\r')
+        if [ -n "$PUB" ]; then
+            mkdir -p "$HOME/.ssh"
+            touch "$HOME/.ssh/authorized_keys"
+            chmod 600 "$HOME/.ssh/authorized_keys"
+            if ! grep -qxF "$PUB" "$HOME/.ssh/authorized_keys" 2>/dev/null; then
+                echo "$PUB" >> "$HOME/.ssh/authorized_keys"
+                chmod 600 "$HOME/.ssh/authorized_keys"
+                echo "secrets-sync: adopted ssh/shared.pub into authorized_keys"
+            fi
+            # also ensure .pub file exists for ssh to use
+            if [ ! -f "$HOME/.ssh/id_ed25519.pub" ]; then
+                echo "$PUB" > "$HOME/.ssh/id_ed25519.pub"
+                chmod 644 "$HOME/.ssh/id_ed25519.pub"
+            fi
+        fi
+    fi
+fi
+
+echo "secrets-sync: done. If any env secret changed, run 'secrets-unlock' from a real terminal."
+'''
+
+[tasks.install-dotclaude]
+depends = ["install-secrets"]
+description = "Clone jeremysball/dotclaude to ~/.claude if missing, then init its skill submodules. Idempotent: an existing ~/.claude checkout is left alone (just re-synced), never overwritten."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLAUDE_DIR="$HOME/.claude"
+
+# rev-parse rather than a .git directory test: in a worktree or a
+# --separate-git-dir checkout, .git is a file.
+if [ -d "$CLAUDE_DIR" ] &&
+    [ "$(git -C "$CLAUDE_DIR" rev-parse --show-toplevel 2>/dev/null)" = "$(cd "$CLAUDE_DIR" && pwd -P)" ]; then
+    echo "install-dotclaude: $CLAUDE_DIR already exists, skipping clone"
+elif [ -e "$CLAUDE_DIR" ]; then
+    # Typically Claude Code ran first and created a plain ~/.claude. Cloning
+    # over it would fail anyway; say why instead of guessing a merge.
+    echo "install-dotclaude: $CLAUDE_DIR exists but is not a git checkout. Move it aside, re-run, then copy back anything you need." >&2
+    exit 1
+else
+    git clone https://github.com/jeremysball/dotclaude.git "$CLAUDE_DIR"
+fi
+
+git -C "$CLAUDE_DIR" submodule update --init --recursive
+
+echo "install-dotclaude: done."
+'''
+
+[tasks.install-git-bin]
+depends = ["install-dotclaude"]
+description = "Make the git-* helper scripts resolve as git subcommands (`git mainsync`, `git lane`) by running dotfiles' sync-git-bin, which init.sh never runs on its own because it lives in dotfiles' global config, then confirm git sees both on the real PATH. Idempotent: sync-git-bin repoints a stale link and refuses to overwrite a real file."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# sync-git-bin comes from dotfiles' global mise config, so it is missing until
+# `mise bootstrap dotfiles apply` has run.
+if ! mise tasks info sync-git-bin >/dev/null 2>&1; then
+    echo "install-git-bin: the sync-git-bin task is not defined. Run 'mise bootstrap dotfiles apply' first." >&2
+    exit 1
+fi
+
+# Called from the body, not `depends`: see docs/things-that-look-like-bugs.md.
+mise run sync-git-bin
+
+# `others` is git's own list of git-* executables on PATH. It reads the
+# caller's real PATH and does not list a dangling link or a non-executable
+# file. It does not run them. The list is captured first because grep -q
+# closing the pipe early would trip pipefail.
+cmds="$(git --list-cmds=others)"
+missing=""
+for sub in mainsync lane; do
+    grep -qx "$sub" <<<"$cmds" || missing="$missing $sub"
+done
+if [ -n "$missing" ]; then
+    echo "install-git-bin: sync-git-bin ran, but git does not list:$missing. Is $HOME/.local/bin on PATH?" >&2
+    exit 1
+fi
+echo "install-git-bin: git sees git-mainsync and git-lane on PATH"
+'''
+
+[tasks.install-fish-plugins]
+description = "Install/update fish plugins (fisher, tide prompt, fzf.fish) from dotfiles' fish_plugins manifest via fisher. Manual trigger for the same install ~/.dotfiles/.config/fish/conf.d/fisher-bootstrap.fish runs automatically on the first interactive fish shell after a manifest change: use this when that ambient bootstrap failed (no network, curl missing, tide's non-interactive install choked) and left a broken/partial fisher or tide install with no interactive shell left to retry. Idempotent: 'fisher update' installs the manifest's contents first, so a clean re-run is a no-op."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+MANIFEST="$HOME/.config/fish/fish_plugins"
+
+if [ ! -r "$MANIFEST" ]; then
+    echo "install-fish-plugins: $MANIFEST not found or unreadable. Run 'mise bootstrap dotfiles apply' first." >&2
+    exit 1
+fi
+
+echo "install-fish-plugins: installing $(tr '\n' ' ' < "$MANIFEST")"
+
+# fisher update installs everything the manifest lists before it rewrites the
+# manifest, so running this against an already-clean install is a no-op --
+# see the "1." comment in fisher-bootstrap.fish for why 'fisher install' is
+# never substituted here.
+fish -c '
+    if functions -q fisher
+        fisher update
+    else
+        curl -fsSL --max-time 15 https://raw.githubusercontent.com/jorgebucaran/fisher/main/functions/fisher.fish | source
+        and fisher update
+    end
+'
+
+echo "install-fish-plugins: done. Run 'tide configure' to walk the interactive prompt wizard (skipped by fisher's non-interactive install)."
+'''
+
+[tasks.install-fortune]
+description = "Fortune for fish_greeting (fortune -as | cowsay | catbow) WITH offensive/naughty fortunes. Arch's extra/fortune-mod builds with -D NO_OFFENSIVE=ON, so pacman alone never gives you `fortune -o` or `fortune -a` including offensive. This task builds from source (shlomif/fortune-mod) with -D NO_OFFENSIVE=OFF so fish_greeting's `fortune -as` draws from the full set. Idempotent: skips rebuild if /usr/share/fortune/off exists and `fortune -o` works."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+# If offensive fortunes are already present and fortune -o works, we're done.
+# Offensive cookies live in /usr/share/fortune/off (OCOOKIEDIR), not a single `offensive` file.
+if [ -d /usr/share/fortune/off ] && [ -n "$(ls -A /usr/share/fortune/off 2>/dev/null)" ] && (command -v fortune >/dev/null 2>&1 || [ -x /usr/games/fortune ] || [ -x /usr/bin/fortune ]) && (fortune -o >/dev/null 2>&1 || /usr/games/fortune -o >/dev/null 2>&1 || /usr/bin/fortune -o >/dev/null 2>&1); then
+    # Count offensive files for log
+    OFF_COUNT=$(ls /usr/share/fortune/off | wc -l | tr -d ' ')
+    echo "install-fortune: offensive fortunes already present ($OFF_COUNT files in /usr/share/fortune/off), skipping build."
+    # Ensure fortune is on PATH: upstream installs to /usr/games/fortune, Arch patches to /usr/bin/fortune.
+    # Even if `command -v fortune` already finds /usr/games/fortune (PATH includes /usr/games on this host),
+    # minimal containers may not, so always ensure /usr/bin/fortune exists when /usr/games/fortune does.
+    if [ -x /usr/games/fortune ] && [ ! -e /usr/bin/fortune ]; then
+        echo "install-fortune: linking /usr/games/fortune -> /usr/bin/fortune for PATH (minimal containers without /usr/games)..."
+        sudo ln -sf /usr/games/fortune /usr/bin/fortune
+    fi
+    for b in strfile unstr rot; do
+        if [ -x "/usr/games/$b" ] && [ ! -e "/usr/bin/$b" ]; then sudo ln -sf "/usr/games/$b" "/usr/bin/$b"; fi
+    done
+    if ! command -v fortune >/dev/null 2>&1; then
+        if [ -x /usr/games/fortune ]; then
+            echo "install-fortune: fortune at /usr/games/fortune, linking to /usr/bin/fortune for PATH..."
+            sudo ln -sf /usr/games/fortune /usr/bin/fortune
+        else
+            echo "install-fortune: fortune binary missing, installing via pacman..."
+            sudo pacman -S --needed --noconfirm fortune-mod
+            # pacman version has NO_OFFENSIVE=ON, but better than nothing; user should rebuild with this task for naughty
+        fi
+    fi
+    exit 0
+fi
+
+echo "install-fortune: building fortune-mod from source with NO_OFFENSIVE=OFF (includes naughty/offensive)..."
+
+# Build deps: same as Arch PKGBUILD makedepends + depends, plus base-devel for make
+sudo pacman -S --needed --noconfirm base-devel cmake git recode libxslt docbook-xsl perl-path-tiny perl-app-docmake 2>&1 | tail -n 5
+# rinutils is an AUR/cmake helper pulled as submodule in PKGBUILD; we fetch it via git below, no pacman needed.
+# Some minimal containers also need: sudo pacman -S --needed --noconfirm rinutils || true (ignore if not in repos)
+
+SRC="$HOME/projects/fortune-mod-src"
+if [ -d "$SRC/.git" ]; then
+    echo "install-fortune: updating $SRC"
+    git -C "$SRC" fetch --tags origin
+    git -C "$SRC" checkout fortune-mod-3.26.0 2>/dev/null || git -C "$SRC" checkout master
+    git -C "$SRC" pull --ff-only 2>/dev/null || true
+else
+    echo "install-fortune: cloning shlomif/fortune-mod"
+    rm -rf "$SRC"
+    git clone --depth 1 --branch fortune-mod-3.26.0 https://github.com/shlomif/fortune-mod.git "$SRC" 2>/dev/null || git clone https://github.com/shlomif/fortune-mod.git "$SRC"
+fi
+
+# Rinutils submodule (PKGBUILD does: git submodule init + update with rinutils url override)
+if [ ! -f "$SRC/fortune-mod/rinutils/CMakeLists.txt" ]; then
+    echo "install-fortune: fetching rinutils submodule"
+    git -C "$SRC" submodule init
+    git -C "$SRC" config submodule.fortune-mod/rinutils.url "https://github.com/shlomif/rinutils"
+    git -C "$SRC" -c protocol.file.allow=always submodule update --depth 1 || git -C "$SRC" submodule update --init --depth 1
+fi
+
+# Copy shlomif-cmake-modules if not present (PKGBUILD does this to avoid network at build)
+if [ ! -f "$SRC/fortune-mod/cmake/Shlomif_Common.cmake" ]; then
+    mkdir -p "$SRC/fortune-mod/cmake"
+    curl -fsSL -o "$SRC/fortune-mod/cmake/Shlomif_Common.cmake" \
+        https://github.com/shlomif/shlomif-cmake-modules/raw/2fa3e9be1a1df74ad0e10f0264bfa60e1e3a755c/shlomif-cmake-modules/Shlomif_Common.cmake || true
+fi
+
+# Patch for FHS (same as Arch PKGBUILD not-a-game.patch): only apply once, ignore if already patched
+if [ -f "$SRC/not-a-game.patch" ]; then
+    # Already have patch file from previous clone? Not needed, skip.
+    true
+else
+    # Arch's patch is tiny: just moves fortunes to /usr/share/fortune and binary to /usr/bin; upstream defaults are /usr/games.
+    # We replicate the cmake prefix instead of patching; no patch needed when we pass -D CMAKE_INSTALL_PREFIX=/usr.
+    true
+fi
+
+BUILD="$SRC/build"
+rm -rf "$BUILD"
+mkdir -p "$BUILD"
+
+cmake -B "$BUILD" -S "$SRC/fortune-mod" \
+    -W no-dev \
+    -D CMAKE_BUILD_TYPE=None \
+    -D CMAKE_INSTALL_PREFIX=/usr \
+    -D NO_OFFENSIVE=OFF \
+    -D LOCALDIR=/usr/share/fortune \
+    -D COOKIEDIR=/usr/share/fortune
+
+cmake --build "$BUILD" -j"$(nproc)"
+
+echo "install-fortune: installing to /usr (needs sudo)..."
+sudo cmake --install "$BUILD"
+
+# Upstream installs binary to /usr/games/fortune; Arch's not-a-game.patch moves it to /usr/bin/fortune.
+# We replicate by symlinking so `command -v fortune` works regardless of PATH's /usr/games.
+if [ -x /usr/games/fortune ] && [ ! -x /usr/bin/fortune ]; then
+    echo "install-fortune: linking /usr/games/fortune -> /usr/bin/fortune for PATH"
+    sudo ln -sf /usr/games/fortune /usr/bin/fortune
+fi
+# Also ensure strfile helpers are linked (they install to /usr/bin already, but be safe)
+for b in strfile unstr rot; do
+    if [ -x "/usr/games/$b" ] && [ ! -x "/usr/bin/$b" ]; then sudo ln -sf "/usr/games/$b" "/usr/bin/$b"; fi
+done
+
+# Cleanup non-UTF8 variants like Arch does (both dirs)
+sudo rm -vf /usr/share/fortune/*.u8 /usr/share/fortune/off/*.u8 2>/dev/null || true
+
+# Verify: fortune has no --version, so use `fortune` + `which` + `ls`
+FORTUNE_BIN="$(command -v fortune 2>/dev/null || echo /usr/bin/fortune)"
+if [ -x "$FORTUNE_BIN" ] || [ -x /usr/games/fortune ]; then
+    BIN="${FORTUNE_BIN:-/usr/games/fortune}"
+    echo "install-fortune: done. fortune at $BIN ($(ls -lh "$BIN" | awk '{print $9, $5}'))"
+    ls -lh /usr/share/fortune/off 2>&1 | head -n 5 || echo "warning: offensive dir still missing"
+    echo "install-fortune: test: fortune -o | head (offensive):"
+    "$BIN" -o 2>&1 | head -n 5 || fortune -o 2>&1 | head -n 5 || true
+    echo "install-fortune: test: fortune -as | head (what fish_greeting uses, includes offensive with -a):"
+    "$BIN" -as 2>&1 | head -n 10 || fortune -as 2>&1 | head -n 10 || true
+else
+    echo "install-fortune: ERROR: fortune binary not found after install (checked /usr/bin/fortune and /usr/games/fortune)" >&2
+    exit 1
+fi
+'''
+
+[tasks.install-emacs]
+description = "GNU Emacs from Arch's repos; the runtime Doom Emacs builds on"
+run = "sudo pacman -S --needed --noconfirm emacs"
+
+[tasks.install-chromium]
+description = "Chromium from Arch's repos; playwright-mcp launches /usr/bin/chromium instead of a pinned Playwright download"
+run = "sudo pacman -S --needed --noconfirm chromium"
+
+[tasks.install-xvfb]
+description = "Xvfb from Arch's repos (xorg-server-xvfb); rung 4 runs Chromium under the virtual display this provides"
+run = "sudo pacman -S --needed --noconfirm xorg-server-xvfb"
+
+[tasks.install-doom-emacs]
+depends = ["install-emacs"]
+description = "Clone Doom Emacs source into ~/.config/emacs and run its official installer. Idempotent: an existing Doom checkout skips the clone, and 'doom install' itself is safe to re-run."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+DOOM="$HOME/.config/emacs/bin/doom"
+
+# No guard on a non-Doom ~/.config/emacs: the clone fails on it, which is
+# the right outcome: never clobber someone else's Emacs config.
+if [ ! -x "$DOOM" ]; then
+    git clone https://github.com/doomemacs/doomemacs "$HOME/.config/emacs"
+fi
+
+# Always run install, not just after a fresh clone: the clone is what
+# creates bin/doom, so an interrupted install would otherwise look finished
+# forever. Doom documents install as idempotent (it ends in 'doom sync').
+# --force answers any prompt; --no-env skips the envvar file, which would
+# snapshot this shell's environment, secrets included. Run 'doom env' by hand.
+"$DOOM" --force install --no-env
+'''
+
+[tasks.doom-emacs-extras]
+description = "System packages Doom Emacs needs that mise has no backend for (fonts, TeX Live groups, non-registry CLIs, spell checker)"
+# ispell backs Doom's :checkers spell module. Arch ships it in extra, so it
+# rides the same pacman line as the rest rather than pulling in brew.
+run = "sudo pacman -S --needed --noconfirm ttf-nerd-fonts-symbols-mono discount texlive-plaingeneric ispell"
+
+[tasks.install-worktree-githooks]
+description = "Install worktree-githooks template (post-checkout hook that symlinks node_modules / runs uv sync) to ~/.config/git/hooks and set global core.hooksPath. Idempotent: clones or pulls jeremysball/worktree-githooks, copies hook, sets hooksPath."
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$HOME/projects/worktree-githooks"
+HOOK_SRC=".githooks/post-checkout"
+GLOBAL_HOOKS="$HOME/.config/git/hooks"
+
+mkdir -p "$HOME/projects" "$GLOBAL_HOOKS"
+
+if [ -d "$REPO_DIR/.git" ]; then
+  echo "install-worktree-githooks: pulling $REPO_DIR"
+  git -C "$REPO_DIR" pull --ff-only
+else
+  if [ -d "$REPO_DIR" ]; then
+    echo "install-worktree-githooks: $REPO_DIR exists but not a git repo, skipping clone" >&2
+  else
+    git clone https://github.com/jeremysball/worktree-githooks.git "$REPO_DIR"
+  fi
+fi
+
+if [ ! -f "$REPO_DIR/$HOOK_SRC" ]; then
+  echo "install-worktree-githooks: $REPO_DIR/$HOOK_SRC not found" >&2
+  exit 1
+fi
+
+cp "$REPO_DIR/$HOOK_SRC" "$GLOBAL_HOOKS/post-checkout"
+chmod +x "$GLOBAL_HOOKS/post-checkout"
+git config --global core.hooksPath "$GLOBAL_HOOKS"
+
+echo "install-worktree-githooks: installed $GLOBAL_HOOKS/post-checkout and set global core.hooksPath=$GLOBAL_HOOKS"
+echo "install-worktree-githooks: per-repo override still works: cp $REPO_DIR/$HOOK_SRC .githooks/post-checkout && git config core.hooksPath .githooks"
+'''
+
+[tasks.monolisa-nerd-font-patch]
+# Hidden so dotfiles' init.sh never runs it: it writes through the
+# ~/.local/share/fonts symlink into a font file dotfiles tracks, so an
+# unattended run would dirty the dotfiles checkout on every bootstrap.
+# Still runnable by name: `mise-sys monolisa-nerd-font-patch`.
+hide = true
+description = "Refresh ~/.local/share/fonts/MonoLisaNerdFontMono-Regular.otf with the current Nerd Fonts icon set"
+# The tracked .otf started as mhartington/dotfiles' pre-patched MonoLisa
+# Nerd Font (github.com/mhartington/dotfiles, config/fonts/MonoLisa/) --
+# last updated there in Feb 2021, five years stale against nerd-fonts'
+# active release cadence (v3.5.0 as of this writing). No unpatched MonoLisa
+# source is available for free (it's a commercial font from monolisa.dev,
+# not owned on this machine), so this re-patches ON TOP of that file with
+# --careful (add only what's missing, never touch existing glyphs) rather
+# than starting clean. That doubles the family name in font-patcher's own
+# output ("MonoLisaNerdFontCompleteMono Nerd Font Mono"), so the last step
+# rewrites the name table back to a clean "MonoLisa Nerd Font Mono".
+#
+# The patched output still has to be copied into the dotfiles repo's
+# .local/share/fonts/ and committed there: this task only regenerates it
+# locally, dotfiles is what tracks and symlinks the actual font file.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+WORK="$HOME/projects/font-patching"
+mkdir -p "$WORK"
+
+# The base snapshot is a fixed, immutable reference point (mhartington's
+# 2021 patch): caching it is correct, re-downloading it never gets
+# "fresher". FontPatcher is the opposite: it's the whole reason this task
+# exists to be re-run, so it's always re-fetched, never cached, or a second
+# run would silently keep patching with whatever nerd-fonts release was
+# current the first time this task ever ran.
+if [ ! -f "$WORK/MonoLisa-Regular-NF-source.otf" ]; then
+    curl -fsSL -o "$WORK/MonoLisa-Regular-NF-source.otf" \
+        "https://raw.githubusercontent.com/mhartington/dotfiles/refs/heads/main/config/fonts/MonoLisa/MonoLisa%20Regular%20Nerd%20Font%20Complete%20Mono.otf"
+fi
+
+rm -rf "$WORK/FontPatcher" "$WORK/patched"
+mkdir -p "$WORK/patched"
+LATEST_URL=$(curl -s https://api.github.com/repos/ryanoasis/nerd-fonts/releases/latest \
+    | jq -r '.assets[] | select(.name == "FontPatcher.zip") | .browser_download_url')
+curl -fsSL -o "$WORK/FontPatcher.zip" "$LATEST_URL"
+unzip -q -o "$WORK/FontPatcher.zip" -d "$WORK/FontPatcher"
+
+fontforge -script "$WORK/FontPatcher/font-patcher" --complete --careful --mono \
+    --outputdir "$WORK/patched" "$WORK/MonoLisa-Regular-NF-source.otf"
+
+PATCHED=$(fd -e otf . "$WORK/patched" | head -1)
+
+cat > "$WORK/fix-name.pe" <<'PE'
+Open($1)
+SetTTFName(0x409, 1, "MonoLisa Nerd Font Mono")
+SetTTFName(0x409, 2, "Regular")
+SetTTFName(0x409, 4, "MonoLisa Nerd Font Mono")
+SetTTFName(0x409, 6, "MonoLisaNerdFontMono-Regular")
+SetTTFName(0x409, 16, "MonoLisa Nerd Font Mono")
+SetTTFName(0x409, 17, "Regular")
+SetFontOrder(2)
+Generate($2)
+PE
+
+fontforge -script "$WORK/fix-name.pe" "$PATCHED" \
+    "$HOME/.local/share/fonts/MonoLisaNerdFontMono-Regular.otf"
+
+fc-cache -f "$HOME/.local/share/fonts"
+
+echo "monolisa-nerd-font-patch: done. Copy $HOME/.local/share/fonts/MonoLisaNerdFontMono-Regular.otf into the dotfiles repo's .local/share/fonts/ and commit it to actually update the tracked dotfile."
+'''

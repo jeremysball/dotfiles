@@ -17,16 +17,16 @@
 #     doom-emacs-extras`.
 #
 # Install/bootstrap tasks (install-secrets, install-dotclaude,
-# install-serper-axi, secrets-sync, etc.) live in the separate
-# jeremysball/mise-en-system repo, not in this file's [tasks] table -- this
+# install-serper-axi, secrets-sync, etc.) live in this repo's bundled
+# mise-en-system/ directory, not in this file's [tasks] table. This
 # config is loaded globally by mise (required so [tools] lands on PATH from
 # any directory), and a global [tasks] table would leak into every other
-# project's `mise tasks`. That repo is checked out as this repo's
-# mise-en-system/ submodule, and init.sh runs every task it lists. Run one
-# with `mise-sys <task>` (a fish function wrapping `mise -C
-# ~/.dotfiles/mise-en-system run <task>`) or that `mise -C` call directly. For secret updates use
-# `mise-sys secrets-sync` (pulls both repos and re-links), not re-running
-# `install-secrets` which only clones.
+# project's `mise tasks`. init.sh runs every task the bundled
+# mise-en-system/mise.toml lists. Run one with `mise-sys <task>` (a fish
+# function wrapping `mise -C ~/.dotfiles/mise-en-system run <task>`) or
+# that `mise -C` call directly. For secret updates use
+# `mise-sys secrets-sync` (pulls both secret repos and re-links), not
+# re-running `install-secrets` which only clones.
 #
 # Exception: install-worktree-githooks lives here intentionally so `mise run
 # install-worktree-githooks` is globally available from any directory without

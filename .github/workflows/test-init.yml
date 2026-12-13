@@ -11,12 +11,16 @@ on:
       - 'init.sh'
       - 'tests/**'
       - '.mise.toml'
+      - 'mise-en-system/**'
+      - '.config/fish/functions/mise-sys.fish'
       - '.github/workflows/test-init.yml'
   pull_request:
     paths:
       - 'init.sh'
       - 'tests/**'
       - '.mise.toml'
+      - 'mise-en-system/**'
+      - '.config/fish/functions/mise-sys.fish'
       - '.github/workflows/test-init.yml'
   workflow_dispatch:
 
