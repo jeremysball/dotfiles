@@ -252,7 +252,7 @@ set -euo pipefail
 # the task. BUILD_NODE runs npm ci and the build and is the node that repo's
 # own .mise.toml pins at this commit. Each task keeps its own value on purpose:
 # the two repos can move to different nodes independently.
-REVIEW_AXI_REV="93aa5b4bf47d4e21418ad608670f1238eb57982b"
+REVIEW_AXI_REV="b7f095d8f790aeb87c9cc3deec6c2b7cb4f4e008"
 BUILD_NODE="26.5.1"
 
 bash "$MISE_PROJECT_ROOT/scripts/install-axi-from-git.sh" \
