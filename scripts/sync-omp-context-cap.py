@@ -38,7 +38,7 @@ Usage:
                                                   # file only, no cache needed (CI)
   scripts/sync-omp-context-cap.py --cap N --db PATH --out PATH
 
-  --cap      context cap in tokens (default 256000; env OMP_CONTEXT_CAP)
+  --cap      context cap in tokens (default 175000; env OMP_CONTEXT_CAP)
   --db       omp catalog cache (default <agent dir>/models.db, where the agent
              dir is $PI_CODING_AGENT_DIR or ~/.omp/agent; env OMP_MODELS_DB)
   --out      file to write or check (default <repo root>/.omp/agent/models.yml)
@@ -56,10 +56,10 @@ import sqlite3
 import sys
 from pathlib import Path
 
-# 256k is the cap asked for omp. It is not the 200k FLEET_CAP in
+# 175k is the cap asked for omp. It is not the 200k FLEET_CAP in
 # scripts/check-fleet-context-cap.py, which covers the opencode and kilo dispatch
 # routes and has no omp case.
-DEFAULT_CAP = 256000
+DEFAULT_CAP = 175000
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 HEADER = (
@@ -117,11 +117,30 @@ def wanted(catalog: dict[tuple[str, str], tuple[int, int]], cap: int) -> dict[st
     return result
 
 
+def retain_missing(
+    overrides: dict[str, dict[str, dict[str, int]]],
+    previous: dict[str, dict[str, dict[str, int]]],
+    catalog: dict[tuple[str, str], tuple[int, int]],
+    cap: int,
+) -> None:
+    """Keep a known cap when a provider is absent from this host's cache."""
+    for provider, models in previous.items():
+        for model_id, old in models.items():
+            if (provider, model_id) in catalog:
+                continue
+            if old.get("contextWindow", 0) < cap:
+                continue
+            override = {"contextWindow": cap}
+            if old.get("maxTokens", 0) > 0:
+                override["maxTokens"] = min(old["maxTokens"], cap)
+            overrides.setdefault(provider, {})[model_id] = override
+
+
 def render(overrides: dict[str, dict[str, dict[str, int]]], cap: int) -> str:
     lines = [HEADER.format(cap=cap).rstrip("\n"), "providers:"]
-    for provider, models in overrides.items():
+    for provider, models in sorted(overrides.items()):
         lines += [f"  {json.dumps(provider)}:", "    modelOverrides:"]
-        for model_id, override in models.items():
+        for model_id, override in sorted(models.items()):
             lines.append(f"      {json.dumps(model_id)}:")
             lines += [f"        {name}: {value}" for name, value in override.items()]
     return "\n".join(lines) + "\n"
@@ -199,7 +218,14 @@ def main() -> int:
     if args.check:
         return check(args.out, args.cap, None if args.offline else args.db)
 
-    overrides = wanted(read_catalog(args.db), args.cap)
+    catalog = read_catalog(args.db)
+    overrides = wanted(catalog, args.cap)
+    if args.out.is_file():
+        previous = parse(args.out.read_text())
+        if previous is None:
+            print(f"DRIFT: {args.out} is not in the generated format", file=sys.stderr)
+            return 1
+        retain_missing(overrides, previous, catalog, args.cap)
     models = sum(len(m) for m in overrides.values())
     clamped = sum(1 for m in overrides.values() for o in m.values() if "maxTokens" in o)
     print(f"{models} overrides across {len(overrides)} providers ({clamped} also clamp maxTokens) at cap {args.cap}")
