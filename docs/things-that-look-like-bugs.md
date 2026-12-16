@@ -346,7 +346,7 @@ against Task Manager on Windows.
 ## omp's `models.yml` caps context one model id at a time, so a new model starts uncapped
 
 **What you will observe.** `.omp/agent/models.yml` runs to thousands of lines,
-one `contextWindow: 256000` override per model id. A model that omp's catalog
+one `contextWindow: 175000` override per capped model id. A model that omp's catalog
 gained after the file was last generated is not in it, so `omp models` shows its
 full window. Without the file the catalog reaches 20,000,000 tokens: a run on
 2026-11-29 with dummy keys listed 3990 models, and 2203 of them had a window
@@ -365,13 +365,21 @@ The script clamps `maxTokens` inside the same override. A model whose window is
 already at or below the cap gets no override at all, which leaves the catalog's
 own odd values in place (`ministral-3b-2512` lists a 131072 window with a 262144
 output). The cap did not introduce those, so the script does not touch them.
+For a route absent from the refresh cache, the generator keeps the old window
+cap and any known output clamp. If the old entry has no output clamp, the
+route's native output limit is unknown; the script leaves it untouched rather
+than guessing and potentially raising a smaller limit.
 
-The cap is 256000, not the 200000 fleet default that
+Normal dotfiles apply merges `compaction.thresholdTokens: 150000` into the
+live OMP config without linking or replacing that file. Smaller windows that
+cannot reach that threshold retain OMP's reserve-based trigger.
+
+The cap is 175000, not the 200000 fleet default that
 `scripts/check-fleet-context-cap.py` enforces for the opencode and kilo dispatch
 routes. That script has no omp case, so the two numbers are unrelated and
 neither check covers the other's files.
 
-Only the one file is tracked, not `~/.omp/agent`, because omp writes
+Only the generated catalog and policy keys are tracked, not `~/.omp/agent`, because omp writes
 `models.db`, `config.yml`, and sessions into that directory.
 
 **When it becomes a real bug.** If `scripts/sync-omp-context-cap.py --check`

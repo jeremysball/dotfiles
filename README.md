@@ -119,17 +119,16 @@ grouped by comment header to match what used to be separate stow packages:
 - `zellij`, `htop`, `superfile`, `himalaya`, `alfred`, `taskferry`, `mcporter`
 - `pi` agent config, extensions, skills, and prds under `.pi/` (absorbed
   from the old `jeremysball/pi-mono` repo 2026-08-30)
-- `omp` (oh-my-pi) `~/.omp/agent/models.yml`, which caps models above
-  175,000 tokens without raising smaller native windows. The file is generated, so after omp's
-  catalog changes you rerun `scripts/sync-omp-context-cap.py` and leave the
-  file itself alone. A refresh retains caps for routes missing from the
-  local cache. The tracked overlay `.omp/agent/context-policy.yml`
-  sets `compaction.thresholdTokens: 150000`: apply just that one key to a
-  live config without overwriting private config with
-  `omp config set compaction.thresholdTokens 150000`, or use the overlay
-  directly with `--config .omp/agent/context-policy.yml` (e.g.
-  `omp config get compaction.thresholdTokens --config .omp/agent/context-policy.yml`
-  to verify it).
+- `omp` (oh-my-pi): the generated `~/.omp/agent/models.yml` caps known
+  model windows above 175,000 tokens without increasing smaller windows.
+  Rerun `scripts/sync-omp-context-cap.py` after refreshing the catalog;
+  it retains prior caps for routes missing from the local cache. Normal
+  `mise bootstrap dotfiles apply` also merges
+  `compaction.thresholdTokens: 150000` from the tracked policy into the
+  live config without replacing other settings. Verify it with
+  `omp config get compaction.thresholdTokens` (no config flag). When a
+  model's window is too small for 150,000, OMP uses its normal
+  reserve-based trigger instead.
 - an older graphical workstation section (`i3`, `xorg`, `picom`, `alacritty`,
   `helix`, `zsh`, `tmux`), kept for whenever I set one back up
 
