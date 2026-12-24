@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git starts post-commit at the worktree root. Do not push other repos.
+[[ -f .gpg-id ]] || exit 0
+store=$(cd -- "${PASSWORD_STORE_DIR:-$HOME/.password-store}" 2>/dev/null && pwd -P) || exit 0
+[[ $(pwd -P) == "$store" ]] || exit 0
+
+# pass edit uses Add for a new entry and Edit for an existing one.
+subject=$(git log -1 --format=%s HEAD)
+[[ $subject =~ ^(Add|Edit)\ password\ for\ .+\ using\ .+\.$ ]] || exit 0
+
+# pass commits the whole index. Do not auto-publish unrelated staged changes.
+mapfile -d '' -t paths < <(git diff-tree --root --no-commit-id --name-only -r -z HEAD)
+if (( ${#paths[@]} != 1 )) || [[ ${paths[0]} != *.gpg ]]; then
+    echo 'post-commit: pass edit committed more than one entry or a non-encrypted path; review and push manually.' >&2
+    exit 1
+fi
+
+branch=$(git symbolic-ref -q HEAD) || branch=HEAD
+read -r remote ref <<< "$(git for-each-ref --format='%(upstream:remotename) %(upstream:remoteref)' "$branch")"
+if [[ -z $remote || -z $ref ]]; then
+    echo 'post-commit: pass edit saved locally; set a branch upstream to enable auto-push.' >&2
+    exit 1
+fi
+
+if ! git -c push.followTags=false push -- "$remote" "HEAD:$ref"; then
+    echo 'post-commit: pass edit saved locally; auto-push failed. Resolve the error above, then run pass git push.' >&2
+    exit 1
+fi

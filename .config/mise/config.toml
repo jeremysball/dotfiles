@@ -323,10 +323,12 @@ experimental = true
 # here so every machine that runs `mise bootstrap dotfiles apply` gets the
 # pre-commit (adhd-theme guardrail, hardcoded-path and primary-checkout
 # gates, and the repo check task), the commit-msg (AI-credit refusal +
-# Conventional Commits subject), and the pre-push (open-worktree budget)
+# Conventional Commits subject), the post-commit (pass edit auto-push),
+# and the pre-push (open-worktree budget)
 # with zero manual setup.
 "~/.config/git/hooks/pre-commit" = {}
 "~/.config/git/hooks/commit-msg" = {}
+"~/.config/git/hooks/post-commit" = {}
 "~/.config/git/hooks/pre-push" = {}
 
 # opencode -- config only. meta-api-key is a live credential; node_modules,
