@@ -470,7 +470,8 @@ run = '''
 set -euo pipefail
 
 REPO_DIR="$HOME/projects/worktree-githooks"
-HOOK_SRC=".githooks/post-checkout"
+# Install the dispatcher, not the repo-local shim that chains to it.
+HOOK_SRC="hooks/post-checkout"
 GLOBAL_HOOKS="$HOME/.config/git/hooks"
 
 mkdir -p "$HOME/projects" "$GLOBAL_HOOKS"
